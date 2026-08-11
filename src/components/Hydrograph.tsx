@@ -32,10 +32,52 @@ const PERIODS: { id: PeriodId; label: string; ms: number }[] = [
   { id: '1M', label: '1M', ms: 30 * 24 * 3_600_000 },
 ];
 
+type SmoothingId = 'NONE' | '5MIN' | '15MIN' | '30MIN';
+
+const SMOOTHING_OPTIONS: { id: SmoothingId; label: string; ms: number }[] = [
+  { id: 'NONE', label: 'Crudo', ms: 0 },
+  { id: '5MIN', label: '5 min', ms: 5 * 60_000 },
+  { id: '15MIN', label: '15 min', ms: 15 * 60_000 },
+  { id: '30MIN', label: '30 min', ms: 30 * 60_000 },
+];
+
 /** yyyy-mm-dd for a Date, in local time — what the date <input> needs. */
 function toDateInputValue(d: Date): string {
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Centred moving average over `windowMs`, for the chart line only — stats,
+ * the table, the CSV export and alerts all keep reading the raw values.
+ * Both window edges move only forward as `i` advances (data is tMs-sorted),
+ * so this is a single O(n) sweep rather than an average recomputed per point.
+ */
+function smoothReadings(data: Reading[], windowMs: number): Reading[] {
+  if (data.length === 0) return data;
+  const half = windowMs / 2;
+  let lo = 0;
+  let hi = 0;
+  let levelSum = 0;
+  let flowSum = 0;
+  const result: Reading[] = new Array(data.length);
+
+  for (let i = 0; i < data.length; i++) {
+    const t = data[i].tMs;
+    while (hi < data.length && data[hi].tMs <= t + half) {
+      levelSum += data[hi].level;
+      flowSum += data[hi].flow;
+      hi++;
+    }
+    while (data[lo].tMs < t - half) {
+      levelSum -= data[lo].level;
+      flowSum -= data[lo].flow;
+      lo++;
+    }
+    const count = hi - lo;
+    result[i] = { ...data[i], level: levelSum / count, flow: flowSum / count };
+  }
+  return result;
 }
 
 interface TooltipPayloadItem {
@@ -185,6 +227,7 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
   const [period, setPeriod] = useState<PeriodId>('24H');
   const [pickedDate, setPickedDate] = useState('');
   const [view, setView] = useState<'CHART' | 'TABLE'>('CHART');
+  const [smoothing, setSmoothing] = useState<SmoothingId>('5MIN');
 
   const { config } = station;
   const { levelUnit, flowUnit } = config.settings;
@@ -207,6 +250,12 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
   const history = useHydrographHistory(config, start, end);
   const data = history.readings;
   const isLoading = history.isLoading;
+
+  // Chart-only transform: stats, the table, the CSV and alerts all read `data`.
+  const chartData = useMemo(() => {
+    const windowMs = SMOOTHING_OPTIONS.find((s) => s.id === smoothing)?.ms ?? 0;
+    return windowMs > 0 ? smoothReadings(data, windowMs) : data;
+  }, [data, smoothing]);
 
   const stats = useMemo(() => {
     if (data.length === 0) return null;
@@ -321,6 +370,29 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
             ))}
           </div>
 
+          {view === 'CHART' && (
+            <div
+              className="flex items-center border border-hairline rounded-md overflow-hidden"
+              role="group"
+              aria-label="Suavizado de la curva"
+            >
+              {SMOOTHING_OPTIONS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSmoothing(s.id)}
+                  title={s.id === 'NONE' ? 'Sin suavizar' : `Promedio móvil de ${s.label}`}
+                  aria-pressed={smoothing === s.id}
+                  className={`px-2.5 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
+                    smoothing === s.id ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex items-center border border-hairline rounded-md overflow-hidden">
             <button
               type="button"
@@ -415,7 +487,7 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
               <span className="text-[11px] text-ink-3">{levelUnit}</span>
             </div>
             <MeasureChart
-              data={data}
+              data={chartData}
               dataKey="level"
               name="Nivel"
               unit={levelUnit}
@@ -435,14 +507,14 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
               <span className="text-[11px] text-ink-3">{flowUnit}</span>
             </div>
             <MeasureChart
-              data={data}
+              data={chartData}
               dataKey="flow"
               name="Caudal"
               unit={flowUnit}
               color={series.flow}
               height={200}
               showXLabels
-              showBrush={data.length > 20}
+              showBrush={chartData.length > 20}
               thresholds={flowThresholds}
             />
           </div>
