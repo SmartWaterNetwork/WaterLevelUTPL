@@ -1,4 +1,5 @@
 import type { StationState } from '../types';
+import { reservoirState, reservoirText } from './reservoir';
 
 /** Human-readable "hace N minutos" for a timestamp, in Spanish. */
 export function relativeTime(tMs: number | null, now: number = Date.now()): string {
@@ -53,6 +54,8 @@ export function readingText(station: StationState, levelDecimals = 1): string {
   const { latest, config, flowEstimate } = station;
   if (!latest) return '';
   const level = `${num(latest.level, levelDecimals)} ${config.settings.levelUnit}`;
+  const reservoir = reservoirState(station);
+  if (reservoir) return `${level} · ${reservoirText[reservoir].phrase}`;
   if (latest.flow === null) return level;
   return `${level} · ${flowEstimate ? '≈ ' : ''}${num(latest.flow, 1)} ${config.settings.flowUnit}`;
 }

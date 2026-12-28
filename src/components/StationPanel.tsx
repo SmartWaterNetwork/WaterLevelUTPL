@@ -4,6 +4,8 @@ import { series, statusDotStyle, statusLabel, LEVEL_THRESHOLDS } from '../theme'
 import { num, relativeTime } from '../utils/format';
 import { Sparkline } from './Sparkline';
 import { ChannelGauge } from './ChannelGauge';
+import { DamGauge } from './DamGauge';
+import { reservoirState, reservoirText, spillLevelCm } from '../utils/reservoir';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 
 interface StationPanelProps {
@@ -33,6 +35,8 @@ const StationRow: React.FC<{
   const TrendIcon = trendIcon[trend];
   const hasData = latest !== null;
   const levels = readings.map((r) => r.level);
+  const spillCm = spillLevelCm(station);
+  const reservoir = reservoirState(station);
 
   return (
     <button
@@ -71,7 +75,11 @@ const StationRow: React.FC<{
           {/* Readings. Level leads; flow is derived from it. */}
           <div className="mt-3 flex items-end justify-between gap-2">
             <div className="flex items-end gap-2.5">
-              <ChannelGauge station={station} />
+              {spillCm === null ? (
+                <ChannelGauge station={station} />
+              ) : (
+                <DamGauge station={station} spillCm={spillCm} state={reservoir} />
+              )}
               <div className="flex items-baseline gap-3.5">
                 <div>
                   <div className="text-[22px] leading-none font-semibold text-ink tabular-nums">
@@ -82,6 +90,15 @@ const StationRow: React.FC<{
                   </div>
                   <div className="eyebrow mt-1.5">Nivel</div>
                 </div>
+
+                {reservoir && (
+                  <div title="Deducido del nivel: nadie informa la posición de las compuertas">
+                    <div className="text-[15px] leading-none font-semibold text-ink">
+                      {reservoirText[reservoir].value}
+                    </div>
+                    <div className="eyebrow mt-1.5">{reservoirText[reservoir].label}</div>
+                  </div>
+                )}
 
                 {(latest.flow !== null || station.flowEstimate) && (
                   <div>

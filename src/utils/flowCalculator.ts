@@ -66,6 +66,25 @@ export function isCrestMissing(settings: ChannelSettings): boolean {
 }
 
 /**
+ * Manning inputs that were never measured, by ThingSpeak channel. An n of 0.013
+ * is smooth concrete; the December 2026 survey found 0.037 – 0.092 in beds of
+ * this kind, so the flow came out several times too large.
+ */
+const PLACEHOLDER_MANNING: Record<number, { n: number; slope: number }> = {
+  3440462: { n: 0.013, slope: 0.002 }, // Quebrada Shushuhuayco
+};
+
+/** True until both the roughness and the slope are replaced by measured ones. */
+export function isManningUnmeasured(settings: ChannelSettings): boolean {
+  const placeholder = PLACEHOLDER_MANNING[settings.channelId];
+  return (
+    settings.conversionMode === 'MANNING' &&
+    placeholder !== undefined &&
+    (settings.manningN === placeholder.n || settings.channelSlope === placeholder.slope)
+  );
+}
+
+/**
  * Calculates flow rate (Q) based on water level (H in cm) and hydraulic configuration.
  * Returns flow rate in L/s by default, or converted to target FlowUnit.
  */

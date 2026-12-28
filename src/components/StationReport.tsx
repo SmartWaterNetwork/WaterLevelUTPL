@@ -5,6 +5,7 @@ import { LEVEL_THRESHOLDS, statusDotStyle, statusLabel } from '../theme';
 import { isScaledToMaximum } from '../data/recordedMaxima';
 import { CATCHMENT_AREA_KM2 } from '../data/catchmentAreas';
 import { num, readingText, relativeTime } from '../utils/format';
+import { spillLevelCm } from '../utils/reservoir';
 import { Section } from './Section';
 import { SensorSchematic } from './SensorSchematic';
 
@@ -42,6 +43,7 @@ export const StationReport: React.FC<StationReportProps> = ({
   const thresholds = config.thresholds ?? LEVEL_THRESHOLDS;
   const area = CATCHMENT_AREA_KM2[config.id];
   const reading = readingText(station, 2);
+  const spillCm = spillLevelCm(station);
   const details: [string, string][] = [
     ['Código', config.id],
     ['Canal', String(config.settings.channelId)],
@@ -54,6 +56,15 @@ export const StationReport: React.FC<StationReportProps> = ({
     ],
     ['Umbral de precaución', `${thresholds.precaucion} cm`],
     ['Umbral de alerta', `${thresholds.alerta} cm`],
+    ...(spillCm === null
+      ? []
+      : ([
+          ['Nivel de rebose (según el historial)', `${spillCm} cm`],
+          [
+            'Cómo se deducen las compuertas',
+            'Lleno y estable: cerradas. Por debajo del rebose y sin subir: abiertas. Si el nivel sube, no se puede saber.',
+          ],
+        ] as [string, string][])),
   ];
 
   return (

@@ -7,7 +7,7 @@ import { gaugeColor } from '../utils/levelGauge';
 import { num, relativeTime } from '../utils/format';
 import { CATCHMENT_AREA_KM2 } from '../data/catchmentAreas';
 import { isScaledToMaximum, isSensorUnknown } from '../data/recordedMaxima';
-import { isCrestMissing } from '../utils/flowCalculator';
+import { isCrestMissing, isManningUnmeasured } from '../utils/flowCalculator';
 import { STATION_CROSS_SECTIONS } from '../data/stationCrossSections';
 
 // Three.js is ~1 MB and only the optional 3D view needs it, so it stays out of
@@ -310,6 +310,8 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
                       .join(' y ')}, porque el fondo del cauce cambia. No incluye los afluentes sin estación ni está contrastado con aforos.`
                 : isCrestMissing(settings)
                 ? 'Sin caudal: falta medir la cota de la cresta del vertedero.'
+                : isManningUnmeasured(settings)
+                ? 'Sin caudal: faltan medir la rugosidad (n) y la pendiente del cauce.'
                 : settings.conversionMode === 'MANNING'
                 ? hasCrossSection
                   ? `Manning sobre la sección real del DEM · pendiente ${settings.channelSlope} · n ${settings.manningN}`
