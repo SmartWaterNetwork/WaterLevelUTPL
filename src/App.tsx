@@ -94,7 +94,8 @@ export default function App() {
   const [drawer, setDrawer] = useState<DrawerId>(null);
   const [alerts, setAlerts] = useState<AlertConfig[]>(DEFAULT_ALERTS);
   const [logs, setLogs] = useState<AlertLogItem[]>([]);
-  const [soundMuted, setSoundMuted] = useState(false);
+  // Silent until the visitor turns the sound on from the top bar.
+  const [soundMuted, setSoundMuted] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
   const [savingStation, setSavingStation] = useState(false);
   const [stationError, setStationError] = useState<string | null>(null);
