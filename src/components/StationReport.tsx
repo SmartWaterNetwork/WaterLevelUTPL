@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { ArrowLeft, Maximize2, Minimize2 } from 'lucide-react';
 import { AlertConfig, StationState } from '../types';
 import { LEVEL_THRESHOLDS, statusDotStyle, statusLabel } from '../theme';
+import { isScaledToMaximum } from '../data/recordedMaxima';
 import { CATCHMENT_AREA_KM2 } from '../data/catchmentAreas';
 import { num, relativeTime } from '../utils/format';
 import { Section } from './Section';
@@ -49,7 +50,10 @@ export const StationReport: React.FC<StationReportProps> = ({
     ['Coordenadas UTM 17S', config.locationName],
     ['Latitud, longitud', `${num(config.lat, 5)}, ${num(config.lng, 5)}`],
     ['Área de cuenca', area !== undefined ? `${num(area, 2)} km²` : '—'],
-    ['Altura de instalación', `${config.settings.installationHeight} cm`],
+    [
+      isScaledToMaximum(config.settings) ? 'Máximo registrado' : 'Altura de instalación',
+      `${config.settings.installationHeight} cm`,
+    ],
     ['Umbral de precaución', `${thresholds.precaucion} cm`],
     ['Umbral de alerta', `${thresholds.alerta} cm`],
   ];

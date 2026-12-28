@@ -6,6 +6,7 @@ import { isFlowing, surfacePath } from '../utils/channelWater';
 import { gaugeColor } from '../utils/levelGauge';
 import { num, relativeTime } from '../utils/format';
 import { CATCHMENT_AREA_KM2 } from '../data/catchmentAreas';
+import { isScaledToMaximum, isSensorUnknown } from '../data/recordedMaxima';
 import { STATION_CROSS_SECTIONS } from '../data/stationCrossSections';
 
 // Three.js is ~1 MB and only the optional 3D view needs it, so it stays out of
@@ -46,6 +47,8 @@ const CutawayDiagram: React.FC<{
   const flowing = isFlowing(station) && depth > 4;
   const waterColor = gaugeColor(station.status);
   const wave = 80;
+  // Without a measured height there is no distance to the water to draw.
+  const toMaximum = isScaledToMaximum(station.config.settings);
   const surface = surfacePath(500, wave, flowing ? Math.min(3, depth * 0.2) : 0);
 
   return (
@@ -54,7 +57,7 @@ const CutawayDiagram: React.FC<{
       viewBox="0 0 500 330"
       style={{ '--wave-length': `${wave}px` } as React.CSSProperties}
       role="img"
-      aria-label={`Corte del canal con el nivel de agua en ${levelCm.toFixed(1)} centímetros sobre una altura de instalación de ${installationHeightCm} centímetros`}
+      aria-label={`Corte del canal con el nivel de agua en ${levelCm.toFixed(1)} centímetros sobre ${toMaximum ? 'un máximo registrado' : 'una altura de instalación'} de ${installationHeightCm} centímetros`}
     >
       <defs>
         <linearGradient id="cutaway-water" x1="0" y1="0" x2="0" y2="1">
@@ -109,20 +112,35 @@ const CutawayDiagram: React.FC<{
       <polygon points="236,59 264,59 250,68" fill="#6c6a63" />
 
       {/* Cotas */}
-      <line x1="170" y1="34" x2="170" y2={waterY} stroke="#898781" strokeWidth="1" strokeDasharray="4 3" />
-      <text x="126" y={(34 + waterY) / 2} fill="#52514e" fontSize="10">
-        OF {emptyHeightCm.toFixed(1)} cm
-      </text>
+      {!toMaximum && (
+        <>
+          <line x1="170" y1="34" x2="170" y2={waterY} stroke="#898781" strokeWidth="1" strokeDasharray="4 3" />
+          <text x="126" y={(34 + waterY) / 2} fill="#52514e" fontSize="10">
+            OF {emptyHeightCm.toFixed(1)} cm
+          </text>
+        </>
+      )}
 
       <line x1="170" y1={waterY} x2="170" y2="300" stroke={series.level} strokeWidth="1.5" />
       <text x="120" y={(waterY + 300) / 2} fill={series.level} fontSize="10" fontWeight="600">
         FC {levelCm.toFixed(1)} cm
       </text>
 
-      <line x1="52" y1="34" x2="52" y2="300" stroke="#c3c2b7" strokeWidth="1" strokeDasharray="3 3" />
-      <text x="14" y="180" fill="#898781" fontSize="9" transform="rotate(-90 20 180)">
-        OC {installationHeightCm} cm
-      </text>
+      {toMaximum ? (
+        <>
+          <line x1="30" y1={maxY} x2="470" y2={maxY} stroke="#898781" strokeWidth="1" strokeDasharray="4 3" />
+          <text x="290" y={maxY - 5} fill="#52514e" fontSize="10">
+            Máximo registrado {installationHeightCm} cm
+          </text>
+        </>
+      ) : (
+        <>
+          <line x1="52" y1="34" x2="52" y2="300" stroke="#c3c2b7" strokeWidth="1" strokeDasharray="3 3" />
+          <text x="14" y="180" fill="#898781" fontSize="9" transform="rotate(-90 20 180)">
+            OC {installationHeightCm} cm
+          </text>
+        </>
+      )}
 
       {/* Key points */}
       <circle cx="250" cy="34" r="3.5" fill="#d03b3b" />
@@ -151,6 +169,7 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
   const emptyHeightCm = Math.max(0, installationHeightCm - levelCm);
   const fillPercentage = Math.min(100, Math.max(0, (levelCm / installationHeightCm) * 100));
   const catchmentAreaKm2 = CATCHMENT_AREA_KM2[config.id];
+  const toMaximum = isScaledToMaximum(settings);
   const hasCrossSection = Boolean(STATION_CROSS_SECTIONS[config.id]);
 
   return (
@@ -162,30 +181,33 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
           </p>
         </div>
 
-        <div className="flex items-center border border-hairline rounded-md overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setView('2D')}
-            aria-pressed={view === '2D'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
-              view === '2D' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            Corte 2D
-          </button>
-          <button
-            type="button"
-            onClick={() => setView('3D')}
-            aria-pressed={view === '3D'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
-              view === '3D' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" />
-            Vista 3D
-          </button>
-        </div>
+        {/* The 3D scene is built around the sensor's real height. */}
+        {!toMaximum && (
+          <div className="flex items-center border border-hairline rounded-md overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setView('2D')}
+              aria-pressed={view === '2D'}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
+                view === '2D' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Corte 2D
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('3D')}
+              aria-pressed={view === '3D'}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
+                view === '3D' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" />
+              Vista 3D
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 @3xl:grid-cols-12 gap-5 px-4 pb-4">
@@ -202,7 +224,7 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
             </p>
           )}
 
-          {view === '3D' ? (
+          {view === '3D' && !toMaximum ? (
             <Suspense
               fallback={
                 <div className="h-[340px] flex items-center justify-center bg-hover-soft border border-hairline rounded-md text-[12px] text-ink-3">
@@ -257,8 +279,16 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
               />
             </div>
             <div className="flex justify-between text-[11px] text-ink-3 mt-1.5 tabular-nums">
-              <span>Ocupación {num(fillPercentage, 1)}%</span>
-              <span>Vacío (OF) {num(emptyHeightCm, 1)} cm</span>
+              {toMaximum ? (
+                <span>
+                  {num(fillPercentage, 1)}% del máximo registrado ({installationHeightCm} cm)
+                </span>
+              ) : (
+                <>
+                  <span>Ocupación {num(fillPercentage, 1)}%</span>
+                  <span>Vacío (OF) {num(emptyHeightCm, 1)} cm</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -296,16 +326,21 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
                 {catchmentAreaKm2 !== undefined ? `${num(catchmentAreaKm2, 2)} km²` : '—'}
               </dd>
             </div>
-            {SPECS.map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-ink-3">{label}</dt>
-                <dd className="text-ink font-medium mt-0.5">{value}</dd>
-              </div>
-            ))}
-            <div>
-              <dt className="text-ink-3">Interfaz</dt>
-              <dd className="text-ink font-medium mt-0.5">{settings.communicationType}</dd>
-            </div>
+            {/* These describe the group's own sensor, not whatever is installed there. */}
+            {!isSensorUnknown(settings) && (
+              <>
+                {SPECS.map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-ink-3">{label}</dt>
+                    <dd className="text-ink font-medium mt-0.5">{value}</dd>
+                  </div>
+                ))}
+                <div>
+                  <dt className="text-ink-3">Interfaz</dt>
+                  <dd className="text-ink font-medium mt-0.5">{settings.communicationType}</dd>
+                </div>
+              </>
+            )}
           </dl>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { Download, ImageDown, Maximize2, RefreshCw, RotateCcw, X } from 'lucide-
 import { AlertConfig, Reading, StationState } from '../types';
 import { LEVEL_THRESHOLDS, status as statusColor } from '../theme';
 import { axisDateTime, fullDateTime, num } from '../utils/format';
+import { ruleCovers } from '../utils/alerts';
 import { convertFlowUnit, convertLevelValue } from '../utils/flowCalculator';
 import { useHydrographHistory } from '../hooks/useHydrographHistory';
 import { ChartThreshold, HydrographChart, HydrographChartHandle } from './HydrographChart';
@@ -159,12 +160,12 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
   const flowThresholds = useMemo<ChartThreshold[]>(
     () =>
       alerts
-        .filter((a) => a.enabled && a.type === 'MAX_FLOW' && !station.flowEstimate)
+        .filter((a) => a.enabled && a.type === 'MAX_FLOW' && ruleCovers(a, station))
         .map((a) => {
           const value = convertFlowUnit(a.threshold, flowUnit);
           return { value, label: `Máx ${Number(value.toFixed(2))}`, color: statusColor.ALERTA };
         }),
-    [alerts, flowUnit, station.flowEstimate]
+    [alerts, flowUnit, station]
   );
 
   const fileName = (extension: string) =>

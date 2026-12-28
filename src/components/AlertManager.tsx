@@ -79,8 +79,12 @@ export const AlertManager: React.FC<AlertManagerProps> = ({
     return 'cm';
   };
 
-  const scopeLabel = (stationId?: string) => {
-    if (!stationId) return 'dispara sobre todas las estaciones';
+  const scopeLabel = ({ stationId, type }: AlertConfig) => {
+    if (!stationId) {
+      return type === 'MAX_FLOW'
+        ? 'dispara sobre las estaciones cuyo caudal calcula la aplicación'
+        : 'dispara sobre todas las estaciones';
+    }
     const station = stations.find((s) => s.config.id === stationId);
     return `dispara solo sobre ${station ? station.config.riverName : stationId}`;
   };
@@ -191,7 +195,7 @@ export const AlertManager: React.FC<AlertManagerProps> = ({
                       <h3 className="text-[13px] font-semibold text-ink truncate">{alert.name}</h3>
                     </div>
                     <p className="text-[11px] text-ink-3 mt-0.5">
-                      {severityLabel[alert.severity]} · {scopeLabel(alert.stationId)}
+                      {severityLabel[alert.severity]} · {scopeLabel(alert)}
                     </p>
                   </div>
 
