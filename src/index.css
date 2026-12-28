@@ -156,12 +156,22 @@ body {
   border: none;
 }
 
+/* Centred on the station; the label hangs outside, so it never moves the dot. */
 .station-marker__inner {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* A bigger target than the dot itself. */
+.station-marker__inner::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
 }
 
 .station-marker__dot {
@@ -186,14 +196,77 @@ body {
 }
 
 .station-marker__label {
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 6px;
   background: rgb(255 255 255 / 0.94);
   border: 1px solid var(--color-hairline);
   border-radius: 6px;
   padding: 3px 7px;
   box-shadow: 0 1px 2px rgb(11 11 11 / 0.06);
+}
+
+/* The free side found by utils/labelLayout.ts, which counts on these 20 px:
+   13 from the centre of the dot. */
+.station-marker[data-label='left'] .station-marker__label {
+  left: auto;
+  right: 20px;
+}
+
+.station-marker[data-label='top'] .station-marker__label {
+  left: 50%;
+  top: auto;
+  bottom: 20px;
+  transform: translateX(-50%);
+}
+
+.station-marker[data-label='bottom'] .station-marker__label {
+  left: 50%;
+  top: 20px;
+  transform: translateX(-50%);
+}
+
+.station-marker[data-label='hidden'] .station-marker__label {
+  visibility: hidden;
+}
+
+.station-marker__brief {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.station-marker__full {
+  display: none;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* The whole reading for the selected station and for the one being pointed at. */
+.station-marker--active .station-marker__full,
+.station-marker:hover .station-marker__full,
+.station-marker:focus-visible .station-marker__full {
+  display: flex;
+}
+
+.station-marker--active .station-marker__brief,
+.station-marker:hover .station-marker__brief,
+.station-marker:focus-visible .station-marker__brief {
+  display: none;
+}
+
+.station-marker:hover,
+.station-marker:focus-visible {
+  z-index: 2000 !important;
+}
+
+.station-marker:hover .station-marker__label,
+.station-marker:focus-visible .station-marker__label {
+  visibility: visible;
 }
 
 .station-marker--active .station-marker__label {

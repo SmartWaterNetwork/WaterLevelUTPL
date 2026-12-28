@@ -16,7 +16,8 @@ import {
 import { gaugeFillPct, gaugeColor } from '../utils/levelGauge';
 import { UPSTREAM_REACH_FIDS } from '../data/upstreamReaches';
 import { DOWNSTREAM_SEGMENTS, DownstreamEntry, ReachSegment } from '../data/downstreamReaches';
-import { num, relativeTime } from '../utils/format';
+import { num, readingText, relativeTime } from '../utils/format';
+import { layoutLabels } from '../utils/labelLayout';
 import { Layers, X } from 'lucide-react';
 
 export type BasemapStyle =
@@ -303,6 +304,8 @@ function basemapUrl(style: BasemapStyle): string {
  *  threshold below, since reading the tube and its thresholds needs more
  *  room than reading the number next to it. */
 const GAUGE_ZOOM = 15;
+/** Zoom below which only the dots are drawn. */
+const LABEL_ZOOM = 12;
 const GAUGE_WIDTH = 11;
 const GAUGE_HEIGHT = 34;
 
@@ -332,11 +335,12 @@ function gaugeHtml(station: StationState): string {
 }
 
 /**
- * Marker markup. Labels collapse to the dot alone when zoomed far out; the
- * level gauge only joins them once zoomed in further still (see GAUGE_ZOOM),
- * since it needs room to actually read the thresholds on.
+ * Marker markup, with the label in both lengths: a single line for every station
+ * and the whole reading for the selected or hovered one (index.css picks). The
+ * level gauge only joins once zoomed in past GAUGE_ZOOM, since it needs room to
+ * actually read the thresholds on.
  */
-function markerHtml(station: StationState, isActive: boolean, showLabel: boolean, showGauge: boolean): string {
+function markerHtml(station: StationState, showGauge: boolean): string {
   const color = statusColor[station.status];
   const pulse = isRaised(statusOf(station)) && station.config.settings.conversionMode === 'WEIR';
   // `color` doubles as the pulse ring's currentColor — see structureAlertPulse.
@@ -345,35 +349,49 @@ function markerHtml(station: StationState, isActive: boolean, showLabel: boolean
     : station.status === 'STALE'
     ? ' station-marker__dot--stale'
     : '';
-  const dot = `<span class="station-marker__dot${modifier}" style="background:${color};color:${color}"></span>`;
-
-  if (!showLabel) {
-    return `<div class="station-marker__inner">${dot}</div>`;
-  }
-
-  const value = station.latest
-    ? `${num(station.latest.level, 1)} ${station.config.settings.levelUnit} · ${station.flowEstimate && station.latest?.flow != null ? '≈ ' : ''}${num(
-        station.latest.flow,
-        1
-      )} ${station.config.settings.flowUnit}`
-    : `<em>${statusLabel[station.status]}</em>`;
+  const { riverName, settings } = station.config;
+  const { latest } = station;
+  const age = latest && station.status === 'STALE' ? relativeTime(latest.tMs) : null;
+  const brief = !latest
+    ? `<em>${statusLabel[station.status]}</em>`
+    : age
+    ? `<em>${age}</em>`
+    : `${num(latest.level, 1)} ${settings.levelUnit}`;
 
   return `
     <div class="station-marker__inner">
-      ${dot}
-      ${showGauge ? gaugeHtml(station) : ''}
+      <span class="station-marker__dot${modifier}" style="background:${color};color:${color}"></span>
       <span class="station-marker__label">
-        <span class="station-marker__name">${station.config.riverName}</span>
-        <span class="station-marker__value">${value}</span>
-        ${
-          station.latest && station.status === 'STALE'
-            ? `<span class="station-marker__value"><em>${statusLabel.STALE} · ${relativeTime(station.latest.tMs)}</em></span>`
-            : ''
-        }
+        ${showGauge ? gaugeHtml(station) : ''}
+        <span class="station-marker__brief">
+          <span class="station-marker__name">${placeName(riverName)}</span>
+          <span class="station-marker__value">${brief}</span>
+        </span>
+        <span class="station-marker__full">
+          <span class="station-marker__name">${riverName}</span>
+          <span class="station-marker__value">${
+            latest ? readingText(station) : `<em>${statusLabel[station.status]}</em>`
+          }</span>
+          ${age ? `<span class="station-marker__value"><em>${statusLabel.STALE} · ${age}</em></span>` : ''}
+        </span>
       </span>
     </div>
   `;
 }
+
+/** "Río Zamora · Sauces Norte" is on the Zamora, which the map already names. */
+function placeName(riverName: string): string {
+  return riverName.split(' · ').pop()!;
+}
+
+/** Who gets the better spot when labels compete for room. */
+const LABEL_RANK: Record<StationState['status'], number> = {
+  ALERTA: 1,
+  PRECAUCION: 2,
+  NORMAL: 3,
+  STALE: 4,
+  OFFLINE: 5,
+};
 
 /**
  * The map is the primary view: a quiet basemap, the river network as vector
@@ -608,19 +626,55 @@ export const MapPanel: React.FC<MapPanelProps> = ({ stations, activeId, onSelect
     };
   }, [applyReachStates]);
 
+  /** Gives every label a free side of its dot, or hides it. */
+  const placeLabels = useCallback(() => {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    if (!map || !container) return;
+    const origin = container.getBoundingClientRect();
+    const isFar = map.getZoom() < LABEL_ZOOM;
+
+    const items = stationsRef.current.flatMap((station) => {
+      const { id, lat, lng } = station.config;
+      const label = markersRef.current[id]
+        ?.getElement()
+        ?.querySelector<HTMLElement>('.station-marker__label');
+      if (!label) return [];
+      const { x, y } = map.latLngToContainerPoint([lat, lng]);
+      const isActive = id === activeIdRef.current;
+      return {
+        id,
+        x,
+        y,
+        w: label.offsetWidth,
+        h: label.offsetHeight,
+        rank: isActive ? 0 : LABEL_RANK[station.status],
+        isRequired: isActive || station.status === 'ALERTA',
+      };
+    });
+    const obstacles = [...container.parentElement!.querySelectorAll('[data-map-overlay]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+    });
+
+    const sides = layoutLabels(items, obstacles, { w: origin.width, h: origin.height });
+    sides.forEach((side, id) => {
+      markersRef.current[id].getElement()!.dataset.label = isFar ? 'hidden' : side;
+    });
+  }, []);
+
   // --- Station markers ----------------------------------------------------
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const showLabel = currentZoom >= 12;
     const showGauge = currentZoom >= GAUGE_ZOOM;
 
     stations.forEach((station) => {
       const isActive = station.config.id === activeId;
       const icon = L.divIcon({
         className: `station-marker${isActive ? ' station-marker--active' : ''}`,
-        html: markerHtml(station, isActive, showLabel, showGauge),
+        html: markerHtml(station, showGauge),
         iconSize: undefined,
         iconAnchor: [7, 7],
       });
@@ -639,7 +693,27 @@ export const MapPanel: React.FC<MapPanelProps> = ({ stations, activeId, onSelect
         markersRef.current[station.config.id] = marker;
       }
     });
-  }, [stations, activeId, currentZoom]);
+
+    // A station taken out of the catalogue must not leave its marker behind.
+    const ids = new Set(stations.map((s) => s.config.id));
+    Object.keys(markersRef.current).forEach((id) => {
+      if (ids.has(id)) return;
+      markersRef.current[id].remove();
+      delete markersRef.current[id];
+    });
+
+    placeLabels();
+  }, [stations, activeId, currentZoom, layersOpen, placeLabels]);
+
+  // Panning and resizing change which labels still fit inside the view.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.on('moveend resize', placeLabels);
+    return () => {
+      map.off('moveend resize', placeLabels);
+    };
+  }, [placeLabels]);
 
   // Open on the whole network, then follow the selection. Flying straight to
   // the default station on load would hide the other three off-screen.
@@ -701,7 +775,7 @@ export const MapPanel: React.FC<MapPanelProps> = ({ stations, activeId, onSelect
       <div ref={containerRef} className="absolute inset-0 z-0" />
 
       {/* Layer controls */}
-      <div className="absolute top-3 right-3 z-20">
+      <div data-map-overlay className="absolute top-3 right-3 z-20">
         {layersOpen ? (
           <div className="w-56 bg-surface border border-hairline rounded-lg shadow-sm animate-fadeIn">
             <div className="flex items-center justify-between px-3 py-2 border-b border-hairline">
@@ -781,7 +855,7 @@ export const MapPanel: React.FC<MapPanelProps> = ({ stations, activeId, onSelect
       </div>
 
       {/* Legend — colour is always paired with its label. */}
-      <div className="absolute bottom-3 left-3 z-20 bg-surface/95 border border-hairline rounded-lg px-3 py-2 shadow-sm">
+      <div data-map-overlay className="absolute bottom-3 left-3 z-20 bg-surface/95 border border-hairline rounded-lg px-3 py-2 shadow-sm">
         <div className="eyebrow mb-1.5">Estado del nivel</div>
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {legendStates.map((key) => (

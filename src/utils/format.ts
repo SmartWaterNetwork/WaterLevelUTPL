@@ -1,3 +1,5 @@
+import type { StationState } from '../types';
+
 /** Human-readable "hace N minutos" for a timestamp, in Spanish. */
 export function relativeTime(tMs: number | null, now: number = Date.now()): string {
   if (tMs === null) return '—';
@@ -44,6 +46,15 @@ export function fullDateTime(value: Date | number | string): string {
 export function num(value: number | null | undefined, decimals = 1): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—';
   return value.toFixed(decimals);
+}
+
+/** "0.4 m · ≈ 6.6 m3/s", without the flow when the station has none. */
+export function readingText(station: StationState, levelDecimals = 1): string {
+  const { latest, config, flowEstimate } = station;
+  if (!latest) return '';
+  const level = `${num(latest.level, levelDecimals)} ${config.settings.levelUnit}`;
+  if (latest.flow === null) return level;
+  return `${level} · ${flowEstimate ? '≈ ' : ''}${num(latest.flow, 1)} ${config.settings.flowUnit}`;
 }
 
 /**

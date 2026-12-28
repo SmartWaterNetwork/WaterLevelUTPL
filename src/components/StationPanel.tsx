@@ -83,18 +83,20 @@ const StationRow: React.FC<{
                   <div className="eyebrow mt-1.5">Nivel</div>
                 </div>
 
-                <div>
-                  <div
-                    className="text-[15px] leading-none font-semibold tabular-nums"
-                    style={{ color: series.flow }}
-                  >
-                    {num(latest.flow, 1)}
-                    <span className="text-[11px] font-normal text-ink-3 ml-1">
-                      {config.settings.flowUnit}
-                    </span>
+                {(latest.flow !== null || station.flowEstimate) && (
+                  <div>
+                    <div
+                      className="text-[15px] leading-none font-semibold tabular-nums"
+                      style={{ color: series.flow }}
+                    >
+                      {num(latest.flow, 1)}
+                      <span className="text-[11px] font-normal text-ink-3 ml-1">
+                        {config.settings.flowUnit}
+                      </span>
+                    </div>
+                    <div className="eyebrow mt-1.5">{station.flowEstimate ? 'Caudal est.' : 'Caudal'}</div>
                   </div>
-                  <div className="eyebrow mt-1.5">{station.flowEstimate ? 'Caudal est.' : 'Caudal'}</div>
-                </div>
+                )}
               </div>
             </div>
 

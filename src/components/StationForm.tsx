@@ -389,9 +389,8 @@ export const StationForm: React.FC<StationFormProps> = ({
 
           {form.settings.conversionMode === 'WEIR' && (form.settings.weirCrestHeight ?? 0) === 0 && (
             <p className="text-[11px] rounded-md px-2.5 py-2 mt-3 bg-[#fdf8ec] text-ink-2">
-              Con la cresta en 0, el caudal se calcula con la lámina completa como si toda ella
-              estuviera vertiendo — normalmente sobrestima el caudal. Mide en campo la distancia
-              entre el cero del sensor y la cresta del vertedero para corregirlo.
+              Con la cresta en 0 la estación se muestra sin caudal. Mide en campo la distancia entre
+              el cero del sensor y la cresta del vertedero para que se calcule.
             </p>
           )}
         </Section>

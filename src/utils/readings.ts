@@ -1,5 +1,5 @@
 import { ChannelSettings, Reading, ThingSpeakFeed } from '../types';
-import { calculateFlowRate, convertFlowUnit, convertLevelValue, toCentimeters } from './flowCalculator';
+import { calculateFlowRate, convertFlowUnit, convertLevelValue, isCrestMissing, toCentimeters } from './flowCalculator';
 import { STATION_CROSS_SECTIONS } from '../data/stationCrossSections';
 
 /**
@@ -9,6 +9,7 @@ import { STATION_CROSS_SECTIONS } from '../data/stationCrossSections';
  * publishes the result in field3, in m³/s, so it is read, never recomputed.
  */
 function flowLpsOf(feed: ThingSpeakFeed, fromLevel: () => number, settings: ChannelSettings): number | null {
+  if (isCrestMissing(settings)) return null;
   if (settings.conversionMode !== 'DIRECT') return fromLevel();
   const published = parseFloat(feed.field3 ?? '');
   return Number.isFinite(published) && published >= 0 ? published * 1000 : null;

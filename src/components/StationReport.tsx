@@ -4,7 +4,7 @@ import { AlertConfig, StationState } from '../types';
 import { LEVEL_THRESHOLDS, statusDotStyle, statusLabel } from '../theme';
 import { isScaledToMaximum } from '../data/recordedMaxima';
 import { CATCHMENT_AREA_KM2 } from '../data/catchmentAreas';
-import { num, relativeTime } from '../utils/format';
+import { num, readingText, relativeTime } from '../utils/format';
 import { Section } from './Section';
 import { SensorSchematic } from './SensorSchematic';
 
@@ -41,9 +41,7 @@ export const StationReport: React.FC<StationReportProps> = ({
   const { config, latest, status, isStale } = station;
   const thresholds = config.thresholds ?? LEVEL_THRESHOLDS;
   const area = CATCHMENT_AREA_KM2[config.id];
-  const reading = latest
-    ? `${num(latest.level, 2)} ${config.settings.levelUnit} · ${station.flowEstimate && station.latest?.flow != null ? '≈ ' : ''}${num(latest.flow, 1)} ${config.settings.flowUnit}`
-    : '';
+  const reading = readingText(station, 2);
   const details: [string, string][] = [
     ['Código', config.id],
     ['Canal', String(config.settings.channelId)],

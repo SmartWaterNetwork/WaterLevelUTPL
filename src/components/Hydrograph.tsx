@@ -124,6 +124,8 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
     return windowMs > 0 ? smoothReadings(data, windowMs) : data;
   }, [data, smoothing]);
 
+  const hasFlow = useMemo(() => data.some((d) => d.flow !== null), [data]);
+
   const stats = useMemo(() => {
     if (data.length === 0) return null;
     const levels = data.map((d) => d.level);
@@ -200,7 +202,9 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
         <div>
           <p className="text-[11px] text-ink-3 mt-0.5">
             {data.length} lectura{data.length === 1 ? '' : 's'} · nivel medido,{' '}
-            {station.flowEstimate
+            {data.length > 0 && !hasFlow
+              ? 'sin caudal'
+              : station.flowEstimate
               ? 'caudal estimado con las estaciones de aguas arriba'
               : config.settings.conversionMode === 'DIRECT'
               ? 'caudal publicado por la estación'
@@ -370,7 +374,8 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
             flowThresholds={flowThresholds}
             fullScale={fullScale}
             isTall={isTall}
-            viewKey={`${config.id}|${pickedDate || period}`}
+            hasFlow={hasFlow}
+            viewKey={`${config.id}|${pickedDate || period}|${hasFlow}`}
           />
         </div>
       )}
@@ -382,8 +387,12 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
             { label: 'Nivel mín', value: num(stats.minLevel, 1), unit: levelUnit },
             { label: 'Nivel máx', value: num(stats.maxLevel, 1), unit: levelUnit },
             { label: 'Nivel medio', value: num(stats.avgLevel, 1), unit: levelUnit },
-            { label: 'Caudal medio', value: num(stats.avgFlow, 1), unit: flowUnit },
-            { label: 'Caudal máx', value: num(stats.maxFlow, 1), unit: flowUnit },
+            ...(hasFlow
+              ? [
+                  { label: 'Caudal medio', value: num(stats.avgFlow, 1), unit: flowUnit },
+                  { label: 'Caudal máx', value: num(stats.maxFlow, 1), unit: flowUnit },
+                ]
+              : []),
           ].map((s) => (
             <div key={s.label} className="px-4 py-2.5">
               <dt className="eyebrow">{s.label}</dt>
@@ -405,7 +414,9 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
                   <tr className="text-left text-ink-3">
                     <th className="px-4 py-2 font-medium">Fecha y hora</th>
                     <th className="px-4 py-2 font-medium text-right">Nivel ({levelUnit})</th>
-                    <th className="px-4 py-2 font-medium text-right">Caudal ({flowUnit})</th>
+                    {hasFlow && (
+                      <th className="px-4 py-2 font-medium text-right">Caudal ({flowUnit})</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline">
@@ -413,7 +424,9 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
                     <tr key={d.entryId} className="hover:bg-hover-soft">
                       <td className="px-4 py-1.5 text-ink-2">{fullDateTime(d.tMs)}</td>
                       <td className="px-4 py-1.5 text-right text-ink font-medium">{num(d.level, 2)}</td>
-                      <td className="px-4 py-1.5 text-right text-ink">{num(d.flow, 2)}</td>
+                      {hasFlow && (
+                        <td className="px-4 py-1.5 text-right text-ink">{num(d.flow, 2)}</td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

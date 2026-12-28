@@ -58,6 +58,14 @@ export function toCentimeters(rawValue: number, sourceUnit: LevelUnit): number {
 }
 
 /**
+ * A weir with no surveyed crest gives no flow: with the crest at 0 the whole
+ * pool would count as spilling, which overstates it many times over.
+ */
+export function isCrestMissing(settings: ChannelSettings): boolean {
+  return settings.conversionMode === 'WEIR' && !settings.weirCrestHeight;
+}
+
+/**
  * Calculates flow rate (Q) based on water level (H in cm) and hydraulic configuration.
  * Returns flow rate in L/s by default, or converted to target FlowUnit.
  */

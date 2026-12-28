@@ -53,6 +53,8 @@ interface HydrographChartProps {
   flowUnit: string;
   levelThresholds: ChartThreshold[];
   flowThresholds: ChartThreshold[];
+  /** Without any flow, the level takes the whole chart. */
+  hasFlow: boolean;
   /** Fit the axes to zero and every threshold rather than to the readings. */
   fullScale: boolean;
   /** Grow with the window instead of keeping the compact height. */
@@ -206,7 +208,7 @@ function buildOption(p: HydrographChartProps, height: number): echarts.EChartsCo
   const units: Record<string, string> = { Nivel: p.levelUnit, Caudal: p.flowUnit, Lluvia: 'mm' };
   const rain = p.rain ?? [];
   const spare = Math.max(0, height - MIN_HEIGHT);
-  const levelHeight = 165 + spare * 0.6;
+  const levelHeight = p.hasFlow ? 165 + spare * 0.6 : 332 + spare;
   const flowTop = 56 + levelHeight + 47;
 
   return {
@@ -214,11 +216,13 @@ function buildOption(p: HydrographChartProps, height: number): echarts.EChartsCo
     textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
     title: [
       title(`Nivel del agua (${p.levelUnit}) · ${p.riverName}`, 0),
-      title(`Caudal estimado (${p.flowUnit})`, flowTop - 28),
+      ...(p.hasFlow ? [title(`Caudal (${p.flowUnit})`, flowTop - 28)] : []),
     ],
     grid: [
       { left: 52, right: rain.length ? 48 : 16, top: 56, height: levelHeight },
-      { left: 52, right: rain.length ? 48 : 16, top: flowTop, height: 120 + spare * 0.4 },
+      ...(p.hasFlow
+        ? [{ left: 52, right: rain.length ? 48 : 16, top: flowTop, height: 120 + spare * 0.4 }]
+        : []),
     ],
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     tooltip: {
@@ -235,10 +239,10 @@ function buildOption(p: HydrographChartProps, height: number): echarts.EChartsCo
         return [fullDateTime([...seen.values()][0].value[0]), ...rows].join('<br/>');
       },
     },
-    xAxis: [xAxis(0, false), xAxis(1, true)],
+    xAxis: p.hasFlow ? [xAxis(0, false), xAxis(1, true)] : [xAxis(0, true)],
     yAxis: [
       yAxis(0, p.data.map((d) => d.level), p.levelThresholds, p.fullScale),
-      yAxis(1, p.data.map((d) => d.flow), p.flowThresholds, p.fullScale),
+      ...(p.hasFlow ? [yAxis(1, p.data.map((d) => d.flow), p.flowThresholds, p.fullScale)] : []),
       ...(rain.length
         ? [
             {
@@ -277,8 +281,12 @@ function buildOption(p: HydrographChartProps, height: number): echarts.EChartsCo
         },
       },
       dots('Nivel', 0, seriesColor.level, level.isolated),
-      line('Caudal', 1, seriesColor.flow, flow.line, p.flowThresholds),
-      dots('Caudal', 1, seriesColor.flow, flow.isolated),
+      ...(p.hasFlow
+        ? [
+            line('Caudal', 1, seriesColor.flow, flow.line, p.flowThresholds),
+            dots('Caudal', 1, seriesColor.flow, flow.isolated),
+          ]
+        : []),
       ...(rain.length
         ? [
             {
@@ -286,7 +294,7 @@ function buildOption(p: HydrographChartProps, height: number): echarts.EChartsCo
               name: 'Lluvia',
               type: 'bar',
               xAxisIndex: 0,
-              yAxisIndex: 2,
+              yAxisIndex: p.hasFlow ? 2 : 1,
               data: rain,
               itemStyle: { color: '#9cc3ee' },
             },
@@ -296,16 +304,17 @@ function buildOption(p: HydrographChartProps, height: number): echarts.EChartsCo
   };
 }
 
-function zoomOption(): echarts.EChartsCoreOption {
+function zoomOption(hasFlow: boolean): echarts.EChartsCoreOption {
+  const xAxisIndex = hasFlow ? [0, 1] : [0];
   // On a touch screen, dragging over the chart has to keep scrolling the page;
   // the slider below is enough there.
   const canHover = window.matchMedia('(hover: hover)').matches;
   return {
     dataZoom: [
-      { type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100, disabled: !canHover },
+      { type: 'inside', xAxisIndex, start: 0, end: 100, disabled: !canHover },
       {
         type: 'slider',
-        xAxisIndex: [0, 1],
+        xAxisIndex,
         start: 0,
         end: 100,
         bottom: 8,
@@ -334,7 +343,7 @@ export const HydrographChart = forwardRef<HydrographChartHandle, HydrographChart
   const chartRef = useRef<echarts.ECharts | null>(null);
   const viewKeyRef = useRef<string | null>(null);
   const [height, setHeight] = useState(MIN_HEIGHT);
-  const { data, raw, riverName, levelUnit, flowUnit, levelThresholds, flowThresholds, fullScale, isTall, viewKey, rain } =
+  const { data, raw, riverName, levelUnit, flowUnit, levelThresholds, flowThresholds, fullScale, isTall, viewKey, rain, hasFlow } =
     props;
 
   useEffect(() => {
@@ -356,7 +365,7 @@ export const HydrographChart = forwardRef<HydrographChartHandle, HydrographChart
   const option = useMemo(
     () => buildOption(props, height),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, raw, riverName, levelUnit, flowUnit, levelThresholds, flowThresholds, fullScale, rain, height]
+    [data, raw, riverName, levelUnit, flowUnit, levelThresholds, flowThresholds, fullScale, rain, hasFlow, height]
   );
 
   useEffect(() => {
@@ -367,7 +376,7 @@ export const HydrographChart = forwardRef<HydrographChartHandle, HydrographChart
       chart.setOption(option, { replaceMerge: ['series', 'yAxis'] });
     } else {
       viewKeyRef.current = viewKey;
-      chart.setOption({ ...option, ...zoomOption() }, { notMerge: true });
+      chart.setOption({ ...option, ...zoomOption(hasFlow) }, { notMerge: true });
     }
   }, [option, viewKey]);
 
@@ -381,7 +390,7 @@ export const HydrographChart = forwardRef<HydrographChartHandle, HydrographChart
     <div
       ref={containerRef}
       role="img"
-      aria-label={`Hidrograma de ${riverName}: nivel en ${levelUnit} y caudal en ${flowUnit}. Los valores están en la tabla de lecturas.`}
+      aria-label={`Hidrograma de ${riverName}: nivel en ${levelUnit}${hasFlow ? ` y caudal en ${flowUnit}` : ''}. Los valores están en la tabla de lecturas.`}
       className={`w-full ${isTall ? 'h-[max(460px,calc(100vh-350px))]' : 'h-[460px]'}`}
     />
   );
