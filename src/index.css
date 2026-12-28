@@ -17,6 +17,10 @@
   --color-level: #2a78d6;
   --color-flow: #1baf7a;
 
+  /* Station report: header band and section titles. */
+  --color-brand: #17375e;
+  --color-accent: #0b7a75;
+
   --color-ok: #0ca30c;
   --color-warn: #fab219;
   --color-crit: #d03b3b;
@@ -169,6 +173,12 @@ body {
   flex: none;
 }
 
+/* Hollow ring: there is a reading, but too old to colour the marker with. */
+.station-marker__dot--stale {
+  background: #ffffff !important;
+  border-color: currentColor;
+}
+
 .station-marker--active .station-marker__dot {
   width: 14px;
   height: 14px;
@@ -209,11 +219,49 @@ body {
   color: var(--color-ink-3);
 }
 
-/* The same bounded level gauge as the station panel (see LevelGauge.tsx and
-   utils/levelGauge.ts, which this mirrors), drawn here as plain HTML because
+/* The same bounded level scale as the station panel (see ChannelGauge.tsx and
+   utils/levelGauge.ts), drawn here as plain HTML because
    a Leaflet divIcon isn't React. Only shown once zoomed in close enough to
    read it — see GAUGE_ZOOM in MapPanel.tsx — so the marker stays the plain
    dot-and-label it always was at every other zoom level. */
+/* The moving water of the station cards and the 2D section (see
+   utils/channelWater.ts); each drawing sets its own distances. Transforms only, so the browser can run it without repainting from script. */
+@keyframes channelWave {
+  to {
+    transform: translateX(var(--wave-length));
+  }
+}
+
+@keyframes channelStreak {
+  to {
+    transform: translateX(var(--streak-run));
+  }
+}
+
+.channel-level {
+  transition: transform 0.8s ease-out;
+}
+
+.channel-wave {
+  animation: channelWave 4s linear infinite;
+}
+
+.channel-streak {
+  animation: channelStreak 5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .channel-level {
+    transition: none;
+  }
+  .channel-wave {
+    animation: none;
+  }
+  .channel-streak {
+    display: none;
+  }
+}
+
 .station-gauge {
   position: relative;
   flex: none;
@@ -362,11 +410,4 @@ path.river-reach--wave {
   path.river-reach--wave {
     animation: none;
   }
-}
-
-/* Recharts: keep focus rings visible on the interactive layers. */
-.recharts-wrapper:focus-visible,
-.recharts-surface:focus-visible {
-  outline: 2px solid var(--color-ink-3);
-  outline-offset: 2px;
 }

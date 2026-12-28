@@ -332,7 +332,7 @@ export const StationForm: React.FC<StationFormProps> = ({
                 <option value="MANNING">Manning · canal abierto rectangular</option>
                 <option value="WEIR">Vertedero rectangular de cresta delgada</option>
                 <option value="LINEAR">Factor lineal proporcional (Q = k · H)</option>
-                <option value="DIRECT">Directo · el canal ya publica caudal</option>
+                <option value="DIRECT">Directo · el canal ya publica caudal (campo 3, m³/s)</option>
               </select>
             </Field>
 

@@ -4,7 +4,7 @@ import type { PanInfo } from 'motion/react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { StationState } from '../types';
 import { StationList, sharedThresholds } from './StationPanel';
-import { num } from '../utils/format';
+import { num, relativeTime } from '../utils/format';
 
 interface StationSheetProps {
   stations: StationState[];
@@ -53,7 +53,7 @@ export const StationSheet: React.FC<StationSheetProps> = ({ stations, activeId, 
 
   if (stations.length === 0) return null;
 
-  const withData = stations.filter((s) => s.latest !== null).length;
+  const withData = stations.filter((s) => s.latest !== null && !s.isStale).length;
   const shared = sharedThresholds(stations);
   const activeStation = stations.find((s) => s.config.id === activeId) ?? null;
   const ChevronIcon = expanded ? ChevronDown : ChevronUp;
@@ -140,6 +140,11 @@ export const StationSheet: React.FC<StationSheetProps> = ({ stations, activeId, 
                     <div className="text-[10px] text-ink-3 truncate max-w-[120px] mt-1">
                       {activeStation.config.riverName}
                     </div>
+                    {activeStation.isStale && (
+                      <div className="text-[10px] text-crit font-medium mt-0.5">
+                        ⚠ {relativeTime(activeStation.latest.tMs)}
+                      </div>
+                    )}
                   </div>
                 )}
                 <ChevronIcon className="w-4 h-4 text-ink-3 shrink-0" aria-hidden="true" />

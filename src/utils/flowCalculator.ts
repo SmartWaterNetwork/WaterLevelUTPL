@@ -114,12 +114,11 @@ export function calculateFlowRate(
       break;
     }
 
+    // The channel publishes its own flow (see readings.ts): the level alone
+    // says nothing about it, so there is nothing to compute here.
     case 'DIRECT':
-    default: {
-      // Direct raw reading treated as flow or standard calibration Q = 2.8 * H^1.2
-      flowLps = rawLevelCm * 2.8;
+    default:
       break;
-    }
   }
 
   // Convert L/s to target flow unit
@@ -136,7 +135,8 @@ export function calculateFlowRate(
 export function calculateVelocity(
   rawLevelCm: number,
   settings: ChannelSettings,
-  crossSection?: CrossSectionPoint[]
+  crossSection?: CrossSectionPoint[],
+  publishedFlowLps?: number
 ): number {
   const depthM = Math.max(0, rawLevelCm / 100);
   if (depthM <= 0) return 0;
@@ -158,7 +158,10 @@ export function calculateVelocity(
   const { area: A } = wettedGeometryAt(depthM, B, crossSection);
   if (A <= 0) return 0;
   // calculateFlowRate returns the configured unit, so ask it for L/s explicitly.
-  const flowLps = calculateFlowRate(rawLevelCm, { ...settings, flowUnit: 'L/s' }, crossSection);
+  const flowLps =
+    settings.conversionMode === 'DIRECT'
+      ? publishedFlowLps ?? 0
+      : calculateFlowRate(rawLevelCm, { ...settings, flowUnit: 'L/s' }, crossSection);
   return flowLps / 1000 / A;
 }
 

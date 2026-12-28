@@ -25,7 +25,8 @@ export function isRaised(status: ReachStatus): boolean {
 }
 
 export function statusOf(station: StationState | undefined): ReachStatus {
-  if (!station || !station.latest || station.status === 'OFFLINE') return 'UNGAUGED';
+  // An old reading describes water that is long gone.
+  if (!station?.latest || station.status === 'OFFLINE' || station.status === 'STALE') return 'UNGAUGED';
   return station.status;
 }
 
@@ -33,7 +34,12 @@ export function statusOf(station: StationState | undefined): ReachStatus {
 export function velocityOf(station: StationState | undefined): number {
   if (!station?.latest) return 0;
   const crossSection = STATION_CROSS_SECTIONS[station.config.id];
-  return calculateVelocity(station.latest.levelCm, station.config.settings, crossSection);
+  return calculateVelocity(
+    station.latest.levelCm,
+    station.config.settings,
+    crossSection,
+    station.latest.flowLps ?? 0
+  );
 }
 
 /** A desarenador or similar built basin — a structure, not a watercourse —

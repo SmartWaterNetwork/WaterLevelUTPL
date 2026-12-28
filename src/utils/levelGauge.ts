@@ -21,10 +21,10 @@ export function gaugeFillPct(valueCm: number, thresholds: LevelThresholds): numb
 /**
  * Normal water is just water — blue, the same hue the level series already
  * uses elsewhere. Only a real Precaución/Alerta switches the tube to the
- * warning colour; nothing here is tied to the status dot's green, which
- * marks "no active alert" rather than "this is what water looks like".
+ * warning colour; the status dot is blue too. An
+ * out-of-date reading goes grey: it is not the water there is now.
  */
 export function gaugeColor(status: StatusKey): string {
-  if (status === 'PRECAUCION' || status === 'ALERTA') return statusColor[status];
+  if (status === 'PRECAUCION' || status === 'ALERTA' || status === 'STALE') return statusColor[status];
   return series.level;
 }

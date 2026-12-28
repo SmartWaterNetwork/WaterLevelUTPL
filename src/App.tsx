@@ -1,24 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { AlertConfig, AlertLogItem, ChannelSettings, StationState } from './types';
+import { LEVEL_THRESHOLDS } from './theme';
 import { NETWORK_CENTER, NETWORK_ZOOM } from './stations';
 import { useStationNetwork } from './hooks/useStationNetwork';
 import { useStationCatalog } from './hooks/useStationCatalog';
 import { useAuth } from './hooks/useAuth';
 import { configToDraft, saveStation } from './lib/stationsApi';
 import {
-  convertFlowUnit,
-  convertLevelValue,
-  levelRateOfChange,
   playAlertChime,
   triggerPushNotification,
 } from './utils/flowCalculator';
-import { TabId, TopBar } from './components/TopBar';
+import { evaluateRule, opensEvent } from './utils/alerts';
+import { TopBar } from './components/TopBar';
 import { StationPanel } from './components/StationPanel';
 import { StationSheet } from './components/StationSheet';
 import { MapPanel } from './components/MapPanel';
-import { Hydrograph } from './components/Hydrograph';
-import { SensorSchematic } from './components/SensorSchematic';
+import { StationReport } from './components/StationReport';
 import { Drawer } from './components/Drawer';
 import { AlertManager } from './components/AlertManager';
 import { PdfDocsViewer } from './components/PdfDocsViewer';
@@ -31,7 +29,8 @@ const DEFAULT_ALERTS: AlertConfig[] = [
     id: 'rule-max-level',
     name: 'Nivel alto de agua',
     type: 'MAX_LEVEL',
-    threshold: 70,
+    // Unused: each station's own alert threshold applies (see utils/alerts.ts).
+    threshold: LEVEL_THRESHOLDS.alerta,
     enabled: true,
     severity: 'critical',
     pushNotification: true,
@@ -80,9 +79,6 @@ const DEFAULT_ALERTS: AlertConfig[] = [
   },
 ];
 
-/** How far back RATE_OF_CHANGE rules look to judge whether a rise is sustained. */
-const RATE_OF_CHANGE_WINDOW_MIN = 60;
-
 type DrawerId = 'ALERTS' | 'DOCS' | 'SETTINGS' | 'ADMIN' | null;
 
 export default function App() {
@@ -91,7 +87,10 @@ export default function App() {
   const network = useStationNetwork(catalog.stations);
   const { stations, active, activeId, setActiveId, updateSettings } = network;
 
-  const [tab, setTab] = useState<TabId>('MAP');
+  /** Beside the map, the selected station's report takes the list's place. */
+  const [reportOpen, setReportOpen] = useState(false);
+  /** Desktop: the report covers the map. Phones always show it full screen. */
+  const [reportExpanded, setReportExpanded] = useState(false);
   const [drawer, setDrawer] = useState<DrawerId>(null);
   const [alerts, setAlerts] = useState<AlertConfig[]>(DEFAULT_ALERTS);
   const [logs, setLogs] = useState<AlertLogItem[]>([]);
@@ -105,6 +104,8 @@ export default function App() {
 
   // Every reading is evaluated once, across all stations.
   const seenRef = useRef<Set<string>>(new Set());
+  /** Alerts under way, "rule:station" → when they last held. */
+  const activeEventsRef = useRef<Map<string, number>>(new Map());
   const alertsRef = useRef(alerts);
   alertsRef.current = alerts;
   const mutedRef = useRef(soundMuted);
@@ -112,51 +113,29 @@ export default function App() {
 
   const evaluate = useCallback((station: StationState) => {
     const { latest, config } = station;
-    if (!latest) return;
+    // An old reading is no reason to raise an alarm now.
+    if (!latest || station.isStale) return;
 
     const key = `${config.id}:${latest.entryId}`;
     if (seenRef.current.has(key)) return;
     seenRef.current.add(key);
 
     alertsRef.current.forEach((rule) => {
-      if (!rule.enabled) return;
+      if (!rule.enabled) {
+        // Switching a rule back on starts afresh.
+        activeEventsRef.current.delete(`${rule.id}:${config.id}`);
+        return;
+      }
       if (rule.stationId && rule.stationId !== config.id) return;
 
-      // rule.threshold is always authored in a fixed canonical unit — cm for
-      // level, L/s for flow, cm/h for rate of change — regardless of what
-      // this particular station displays (see AlertManager.tsx). Triggering
-      // compares canonical to canonical; only the message converts the
-      // threshold into the station's own display unit, to read next to a
-      // value that's already in it.
-      let triggered = false;
-      let value = latest.level;
-      let unit: string = config.settings.levelUnit;
-      let thresholdDisplay = rule.threshold;
+      // One notice per event, not one per reading.
+      const result = evaluateRule(rule, station);
+      if (!result) return;
+      const eventKey = `${rule.id}:${config.id}`;
+      if (!opensEvent(activeEventsRef.current, eventKey, result.active, latest.tMs)) return;
 
-      if (rule.type === 'MAX_LEVEL' && latest.levelCm >= rule.threshold) {
-        triggered = true;
-        thresholdDisplay = convertLevelValue(rule.threshold, config.settings.levelUnit);
-      } else if (rule.type === 'MIN_LEVEL' && latest.levelCm <= rule.threshold) {
-        triggered = true;
-        thresholdDisplay = convertLevelValue(rule.threshold, config.settings.levelUnit);
-      } else if (rule.type === 'MAX_FLOW' && latest.flowLps >= rule.threshold) {
-        triggered = true;
-        value = latest.flow;
-        unit = config.settings.flowUnit;
-        thresholdDisplay = convertFlowUnit(rule.threshold, config.settings.flowUnit);
-      } else if (rule.type === 'RATE_OF_CHANGE') {
-        const rateCmH = levelRateOfChange(station.readings, RATE_OF_CHANGE_WINDOW_MIN);
-        if (rateCmH !== null && rateCmH >= rule.threshold) {
-          triggered = true;
-          value = convertLevelValue(rateCmH, config.settings.levelUnit);
-          unit = `${config.settings.levelUnit}/h`;
-          thresholdDisplay = convertLevelValue(rule.threshold, config.settings.levelUnit);
-        }
-      }
-
-      if (!triggered) return;
-
-      const message = `${config.riverName}: ${value.toFixed(1)} ${unit} (umbral ${thresholdDisplay.toFixed(1)} ${unit})`;
+      const { value, unit, threshold } = result;
+      const message = `${config.riverName}: ${value.toFixed(1)} ${unit} (umbral ${threshold.toFixed(1)} ${unit})`;
       setBanner(message);
       setLogs((prev) => [
         {
@@ -188,13 +167,31 @@ export default function App() {
     setDrawer(null);
   };
 
+  const openReport = (id: string) => {
+    setActiveId(id);
+    setReportOpen(true);
+  };
+  const closeReport = () => {
+    setReportOpen(false);
+    setReportExpanded(false);
+  };
+  const showReport = reportOpen && active !== null;
+  const isExpanded = showReport && reportExpanded;
+
+  useEffect(() => {
+    if (!isExpanded || drawer !== null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReportExpanded(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isExpanded, drawer]);
+
   const stationsAreEmpty = !catalog.isLoading && stations.length === 0;
 
   return (
     <div className="h-full flex flex-col bg-page text-ink">
       <TopBar
-        activeTab={tab}
-        onTabChange={setTab}
         isOnline={network.isOnline}
         isRefreshing={network.isRefreshing}
         lastSyncedAt={network.lastSyncedAt}
@@ -249,39 +246,47 @@ export default function App() {
         </div>
       )}
 
-      {/* The map/telemetry area and the station rail sit side by side on desktop.
-          On phones the rail becomes a bottom sheet (StationSheet, below) instead
-          of pushing content down, so the map keeps the full height. */}
-      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden thin-scroll">
-        <div className="flex-1 min-h-0">
-          {tab === 'MAP' ? (
-            <div className="h-full">
-              <MapPanel
-                stations={stations}
-                activeId={activeId}
-                onSelect={setActiveId}
-                center={NETWORK_CENTER}
-                zoom={NETWORK_ZOOM}
-              />
-            </div>
-          ) : active ? (
-            <div className="h-full overflow-y-auto thin-scroll p-3 sm:p-4 pb-24 lg:pb-4 space-y-4">
-              <Hydrograph station={active} alerts={alerts} onRefresh={network.refresh} />
-              <SensorSchematic station={active} />
-            </div>
-          ) : (
-            <div className="h-full flex items-center justify-center p-8 text-[12px] text-ink-3">
-              {catalog.isLoading ? 'Cargando estaciones…' : 'No hay ninguna estación seleccionada.'}
-            </div>
-          )}
+      {/* The map and the station rail sit side by side on desktop; picking a
+          station swaps the list for its report, which can grow over the map.
+          On phones the list is a bottom sheet (StationSheet, below) and the
+          report covers the screen. It stays one element throughout, so the
+          period and the zoom survive expanding and reducing it. */}
+      <main className="relative flex-1 min-h-0 flex overflow-hidden">
+        <div className="flex-1 min-w-0" inert={isExpanded}>
+          <MapPanel
+            stations={stations}
+            activeId={activeId}
+            onSelect={openReport}
+            center={NETWORK_CENTER}
+            zoom={NETWORK_ZOOM}
+          />
         </div>
 
-        <div className="hidden lg:block lg:w-[340px] xl:w-[380px] shrink-0 lg:h-full lg:min-h-0">
-          <StationPanel stations={stations} activeId={activeId} onSelect={setActiveId} />
-        </div>
+        {showReport ? (
+          <div
+            className={`absolute inset-0 z-50 overflow-y-auto thin-scroll p-2 bg-page border-hairline ${
+              isExpanded ? '' : 'lg:static lg:z-auto lg:shrink-0 lg:w-[480px] xl:w-[560px] lg:border-l'
+            }`}
+          >
+            <StationReport
+              station={active}
+              stations={stations}
+              onSelect={setActiveId}
+              alerts={alerts}
+              onRefresh={network.refresh}
+              onClose={closeReport}
+              isExpanded={isExpanded}
+              onToggleExpanded={() => setReportExpanded((v) => !v)}
+            />
+          </div>
+        ) : (
+          <div className="hidden lg:block shrink-0 lg:w-[340px] xl:w-[380px]">
+            <StationPanel stations={stations} activeId={activeId} onSelect={openReport} />
+          </div>
+        )}
       </main>
 
-      <StationSheet stations={stations} activeId={activeId} onSelect={setActiveId} />
+      <StationSheet stations={stations} activeId={activeId} onSelect={openReport} />
 
       <Drawer
         isOpen={drawer === 'ALERTS'}

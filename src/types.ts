@@ -1,7 +1,11 @@
+import type { FlowEstimate } from './utils/estimatedFlow';
+
 export interface ThingSpeakFeed {
   created_at: string;
   entry_id: number;
   field1: string | null;
+  /** Flow in m³/s, on channels whose logger computes it (DIRECT mode). */
+  field3?: string | null;
 }
 
 export interface ThingSpeakChannel {
@@ -35,7 +39,8 @@ export interface AlertConfig {
   id: string;
   name: string;
   type: AlertType;
-  threshold: number; // Value in active unit (cm, L/s, or cm/h for RATE_OF_CHANGE)
+  /** In cm, L/s or cm/h. Ignored by MAX_LEVEL, which uses each station's own `alerta`. */
+  threshold: number;
   enabled: boolean;
   severity: AlertSeverity;
   pushNotification: boolean;
@@ -127,10 +132,10 @@ export interface Reading {
   levelCm: number;
   /** Level converted to the configured display unit. */
   level: number;
-  /** Flow derived from levelCm, in the configured flow unit. */
-  flow: number;
+  /** Flow in the configured flow unit; null when the station has none to give. */
+  flow: number | null;
   /** Same flow, always in L/s — what alert thresholds are authored against, independent of the configured display unit. */
-  flowLps: number;
+  flowLps: number | null;
 }
 
 export type Trend = 'RISING' | 'FALLING' | 'STABLE';
@@ -138,9 +143,12 @@ export type Trend = 'RISING' | 'FALLING' | 'STABLE';
 /** Everything the UI needs to render one station, derived from its feed. */
 export interface StationState {
   config: StationConfig;
+  /** Set when the flow is estimated with the help of stations upstream. */
+  flowEstimate: FlowEstimate | null;
   readings: Reading[];
   latest: Reading | null;
-  status: 'NORMAL' | 'PRECAUCION' | 'ALERTA' | 'OFFLINE';
+  /** STALE: the last reading is too old to say anything about the river now. */
+  status: 'NORMAL' | 'PRECAUCION' | 'ALERTA' | 'STALE' | 'OFFLINE';
   trend: Trend;
   /** True when the newest reading is older than the staleness window. */
   isStale: boolean;

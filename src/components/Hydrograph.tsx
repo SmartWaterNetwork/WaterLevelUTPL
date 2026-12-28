@@ -1,26 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Brush,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { Download, Table2, LineChart as LineChartIcon, RefreshCw, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Download, ImageDown, Maximize2, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { AlertConfig, Reading, StationState } from '../types';
-import { ink, series } from '../theme';
+import { LEVEL_THRESHOLDS, status as statusColor } from '../theme';
 import { axisDateTime, fullDateTime, num } from '../utils/format';
-import { verticalScale } from '../utils/chartScale';
+import { convertFlowUnit, convertLevelValue } from '../utils/flowCalculator';
 import { useHydrographHistory } from '../hooks/useHydrographHistory';
+import { ChartThreshold, HydrographChart, HydrographChartHandle } from './HydrographChart';
+import { Section } from './Section';
 
 interface HydrographProps {
   station: StationState;
   alerts: AlertConfig[];
   onRefresh: () => void;
+  /** Let the chart use the height of the window. */
+  isTall?: boolean;
 }
 
 type PeriodId = '24H' | '3D' | '7D' | '1M';
@@ -31,6 +24,9 @@ const PERIODS: { id: PeriodId; label: string; ms: number }[] = [
   { id: '7D', label: '7D', ms: 7 * 24 * 3_600_000 },
   { id: '1M', label: '1M', ms: 30 * 24 * 3_600_000 },
 ];
+
+/** Rows the table draws; the CSV always carries every reading. */
+const TABLE_MAX_ROWS = 1000;
 
 type SmoothingId = 'NONE' | '5MIN' | '15MIN' | '30MIN';
 
@@ -60,173 +56,43 @@ function smoothReadings(data: Reading[], windowMs: number): Reading[] {
   let hi = 0;
   let levelSum = 0;
   let flowSum = 0;
+  let flowCount = 0;
   const result: Reading[] = new Array(data.length);
 
   for (let i = 0; i < data.length; i++) {
     const t = data[i].tMs;
     while (hi < data.length && data[hi].tMs <= t + half) {
       levelSum += data[hi].level;
-      flowSum += data[hi].flow;
+      if (data[hi].flow !== null) {
+        flowSum += data[hi].flow!;
+        flowCount++;
+      }
       hi++;
     }
     while (data[lo].tMs < t - half) {
       levelSum -= data[lo].level;
-      flowSum -= data[lo].flow;
+      if (data[lo].flow !== null) {
+        flowSum -= data[lo].flow!;
+        flowCount--;
+      }
       lo++;
     }
     const count = hi - lo;
-    result[i] = { ...data[i], level: levelSum / count, flow: flowSum / count };
+    result[i] = {
+      ...data[i],
+      level: levelSum / count,
+      // Smoothing must not fill in a flow that is missing.
+      flow: data[i].flow === null ? null : flowSum / flowCount,
+    };
   }
   return result;
 }
 
-interface TooltipPayloadItem {
-  value: number;
-  payload: Reading;
-}
-
-const ChartTooltip: React.FC<{
-  active?: boolean;
-  payload?: TooltipPayloadItem[];
-  label?: number;
-  unit: string;
-  name: string;
-  color: string;
-}> = ({ active, payload, label, unit, name, color }) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-surface border border-hairline rounded-lg shadow-md px-3 py-2 text-[11px]">
-      <div className="text-ink-3 tabular-nums">{fullDateTime(label ?? 0)}</div>
-      <div className="mt-1 flex items-center gap-1.5 text-ink">
-        <span className="w-2 h-2 rounded-full" style={{ background: color }} aria-hidden="true" />
-        <span className="text-ink-2">{name}</span>
-        <span className="font-semibold tabular-nums ml-1">
-          {num(payload[0].value, 2)} {unit}
-        </span>
-      </div>
-    </div>
-  );
-};
-
-/** One measure, one axis. Two of these stacked replace the old dual-axis plot. */
-const MeasureChart: React.FC<{
-  data: Reading[];
-  dataKey: 'level' | 'flow';
-  name: string;
-  unit: string;
-  color: string;
-  height: number;
-  showXLabels: boolean;
-  showBrush: boolean;
-  thresholds?: { value: number; label: string; color: string }[];
-}> = ({ data, dataKey, name, unit, color, height, showXLabels, showBrush, thresholds = [] }) => {
-  const gradientId = `fill-${dataKey}`;
-
-  const scale = useMemo(() => verticalScale(data.map((d) => d[dataKey])), [data, dataKey]);
-
-  // Enough room for the longest label: with decimals the ticks grow, and a
-  // clipped "46.5" is the same illegible axis by another route.
-  const axisWidth = useMemo(() => {
-    if (!scale) return 46;
-    const longest = Math.max(...scale.ticks.map((t) => num(t, scale.decimals).length));
-    return Math.max(40, longest * 6 + 14);
-  }, [scale]);
-
-  return (
-    <div style={{ height }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart
-          data={data}
-          syncId="hydrograph"
-          margin={{ top: 8, right: 16, left: 4, bottom: showXLabels ? 4 : 0 }}
-        >
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity={0.14} />
-              <stop offset="100%" stopColor={color} stopOpacity={0} />
-            </linearGradient>
-          </defs>
-
-          <CartesianGrid stroke={ink.grid} strokeDasharray="0" vertical={false} />
-
-          <XAxis
-            dataKey="tMs"
-            type="number"
-            scale="time"
-            domain={['dataMin', 'dataMax']}
-            tickFormatter={axisDateTime}
-            stroke={ink.axis}
-            tick={showXLabels ? { fill: ink.muted, fontSize: 10 } : false}
-            tickLine={false}
-            height={showXLabels ? 22 : 6}
-            minTickGap={48}
-          />
-
-          <YAxis
-            stroke={ink.axis}
-            tick={{ fill: ink.muted, fontSize: 10 }}
-            tickLine={false}
-            axisLine={false}
-            width={axisWidth}
-            domain={scale ? scale.domain : ['auto', 'auto']}
-            ticks={scale ? scale.ticks : undefined}
-            tickFormatter={(v: number) => num(v, scale?.decimals ?? 0)}
-            allowDecimals
-          />
-
-          <Tooltip
-            content={<ChartTooltip unit={unit} name={name} color={color} />}
-            cursor={{ stroke: ink.axis, strokeWidth: 1 }}
-          />
-
-          {thresholds.map((t) => (
-            <ReferenceLine
-              key={t.label}
-              y={t.value}
-              stroke={t.color}
-              strokeDasharray="4 3"
-              strokeWidth={1}
-              label={{
-                value: t.label,
-                position: 'insideTopRight',
-                fill: t.color,
-                fontSize: 10,
-              }}
-            />
-          ))}
-
-          <Area
-            type="monotone"
-            dataKey={dataKey}
-            name={name}
-            stroke={color}
-            strokeWidth={2}
-            fill={`url(#${gradientId})`}
-            dot={false}
-            activeDot={{ r: 4, stroke: '#ffffff', strokeWidth: 2 }}
-            isAnimationActive={false}
-          />
-
-          {showBrush && (
-            <Brush
-              dataKey="tMs"
-              height={20}
-              stroke={ink.axis}
-              fill={ink.hoverSoft}
-              travellerWidth={8}
-              tickFormatter={() => ''}
-            />
-          )}
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
-};
-
-export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefresh }) => {
+export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefresh, isTall = false }) => {
   const [period, setPeriod] = useState<PeriodId>('24H');
   const [pickedDate, setPickedDate] = useState('');
-  const [view, setView] = useState<'CHART' | 'TABLE'>('CHART');
+  const [fullScale, setFullScale] = useState(false);
+  const chartRef = useRef<HydrographChartHandle>(null);
   const [smoothing, setSmoothing] = useState<SmoothingId>('5MIN');
 
   const { config } = station;
@@ -247,7 +113,7 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
     return { start: new Date(anchor - ms), end: new Date(anchor) };
   }, [pickedDate, period, station.latest?.tMs]);
 
-  const history = useHydrographHistory(config, start, end);
+  const history = useHydrographHistory(config, station.flowEstimate, start, end);
   const data = history.readings;
   const isLoading = history.isLoading;
 
@@ -260,69 +126,91 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
   const stats = useMemo(() => {
     if (data.length === 0) return null;
     const levels = data.map((d) => d.level);
-    const flows = data.map((d) => d.flow);
+    const flows = data.flatMap((d) => (d.flow === null ? [] : [d.flow]));
+    // Not Math.min(...arr): a month of readings overflows the argument list.
+    const min = (arr: number[]) => arr.reduce((a, b) => (b < a ? b : a));
+    const max = (arr: number[]) => arr.reduce((a, b) => (b > a ? b : a));
     const mean = (arr: number[]) => arr.reduce((a, b) => a + b, 0) / arr.length;
     return {
-      minLevel: Math.min(...levels),
-      maxLevel: Math.max(...levels),
+      minLevel: min(levels),
+      maxLevel: max(levels),
       avgLevel: mean(levels),
-      avgFlow: mean(flows),
-      maxFlow: Math.max(...flows),
+      avgFlow: flows.length ? mean(flows) : null,
+      maxFlow: flows.length ? max(flows) : null,
     };
   }, [data]);
 
-  // Level thresholds come from the alert rules so the plot and the alerts agree.
-  const levelThresholds = useMemo(
+  // The station's own pair, plus the low-level rule while it is switched on.
+  const { precaucion, alerta } = config.thresholds ?? LEVEL_THRESHOLDS;
+  const levelThresholds = useMemo<ChartThreshold[]>(() => {
+    const at = (cm: number, name: string, color: string) => {
+      const value = convertLevelValue(cm, levelUnit);
+      return { value, label: `${name} ${Number(value.toFixed(2))}`, color };
+    };
+    return [
+      at(alerta, 'Alerta', statusColor.ALERTA),
+      at(precaucion, 'Precaución', statusColor.PRECAUCION),
+      ...alerts
+        .filter((a) => a.enabled && a.type === 'MIN_LEVEL')
+        .map((a) => at(a.threshold, 'Nivel bajo', '#8b3fd1')),
+    ];
+  }, [alerts, precaucion, alerta, levelUnit]);
+
+  const flowThresholds = useMemo<ChartThreshold[]>(
     () =>
       alerts
-        .filter((a) => a.enabled && (a.type === 'MAX_LEVEL' || a.type === 'MIN_LEVEL'))
-        .map((a) => ({
-          value: a.threshold,
-          label: a.type === 'MAX_LEVEL' ? `Máx ${a.threshold}` : `Mín ${a.threshold}`,
-          color: a.severity === 'critical' ? '#d03b3b' : '#fab219',
-        })),
-    [alerts]
+        .filter((a) => a.enabled && a.type === 'MAX_FLOW' && !station.flowEstimate)
+        .map((a) => {
+          const value = convertFlowUnit(a.threshold, flowUnit);
+          return { value, label: `Máx ${Number(value.toFixed(2))}`, color: statusColor.ALERTA };
+        }),
+    [alerts, flowUnit, station.flowEstimate]
   );
 
-  const flowThresholds = useMemo(
-    () =>
-      alerts
-        .filter((a) => a.enabled && a.type === 'MAX_FLOW')
-        .map((a) => ({
-          value: a.threshold,
-          label: `Máx ${a.threshold}`,
-          color: a.severity === 'critical' ? '#d03b3b' : '#fab219',
-        })),
-    [alerts]
-  );
+  const fileName = (extension: string) =>
+    `${config.riverName.replace(/\s+/g, '_').toLowerCase()}_${new Date().toISOString().slice(0, 10)}.${extension}`;
+
+  const handleExportImage = () => {
+    const url = chartRef.current?.toImage();
+    if (!url) return;
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName('png');
+    link.click();
+  };
 
   const handleExportCsv = () => {
     if (data.length === 0) return;
-    const header = ['entry_id', 'fecha_iso', `nivel_${levelUnit}`, `caudal_${flowUnit}`].join(',');
+    const header = ['entry_id', 'fecha_iso', `nivel_${levelUnit}`, `caudal_${station.flowEstimate ? 'estimado_' : ''}${flowUnit}`].join(',');
     const rows = data.map((d) => [d.entryId, d.iso, d.level, d.flow].join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${config.riverName.replace(/\s+/g, '_').toLowerCase()}_${new Date()
-      .toISOString()
-      .slice(0, 10)}.csv`;
+    link.download = fileName('csv');
     link.click();
     URL.revokeObjectURL(url);
   };
 
   return (
-    <section className="bg-surface border border-hairline rounded-lg">
-      {/* Header + controls: one row above the plots, scoping both of them. */}
-      <div className="flex flex-wrap items-end justify-between gap-3 px-4 py-3 border-b border-hairline">
+    <div className="@container">
+      {/* Controls: one row above the plots, scoping both of them. */}
+      <div className="flex flex-wrap items-end justify-between gap-3 px-4 pb-3 border-b border-hairline">
         <div>
-          <h2 className="text-[14px] font-semibold text-ink">
-            Hidrograma · {config.riverName}
-          </h2>
           <p className="text-[11px] text-ink-3 mt-0.5">
-            {data.length} lectura{data.length === 1 ? '' : 's'} · nivel medido, caudal estimado con{' '}
-            {config.settings.conversionMode}
+            {data.length} lectura{data.length === 1 ? '' : 's'} · nivel medido,{' '}
+            {station.flowEstimate
+              ? 'caudal estimado con las estaciones de aguas arriba'
+              : config.settings.conversionMode === 'DIRECT'
+              ? 'caudal publicado por la estación'
+              : `caudal estimado con ${config.settings.conversionMode}`}
           </p>
+          {data.length > 0 && (
+            <p className="text-[11px] text-ink-3 mt-0.5 tabular-nums">
+              {axisDateTime(data[0].tMs)} – {axisDateTime(data[data.length - 1].tMs)}
+              {isLoading && ' · cargando el periodo completo…'}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -370,49 +258,61 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
             ))}
           </div>
 
-          {view === 'CHART' && (
-            <div
-              className="flex items-center border border-hairline rounded-md overflow-hidden"
-              role="group"
-              aria-label="Suavizado de la curva"
-            >
-              {SMOOTHING_OPTIONS.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSmoothing(s.id)}
-                  title={s.id === 'NONE' ? 'Sin suavizar' : `Promedio móvil de ${s.label}`}
-                  aria-pressed={smoothing === s.id}
-                  className={`px-2.5 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
-                    smoothing === s.id ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center border border-hairline rounded-md overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setView('CHART')}
-              className={`px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${view === 'CHART' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'}`}
-              title="Ver gráfico"
-              aria-pressed={view === 'CHART'}
-            >
-              <LineChartIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('TABLE')}
-              className={`px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${view === 'TABLE' ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'}`}
-              title="Ver tabla de datos"
-              aria-pressed={view === 'TABLE'}
-            >
-              <Table2 className="w-3.5 h-3.5" />
-            </button>
+          <div
+            className="flex items-center border border-hairline rounded-md overflow-hidden"
+            role="group"
+            aria-label="Suavizado de la curva"
+          >
+            {SMOOTHING_OPTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSmoothing(s.id)}
+                title={s.id === 'NONE' ? 'Sin suavizar' : `Promedio móvil de ${s.label}`}
+                aria-pressed={smoothing === s.id}
+                className={`px-2.5 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
+                  smoothing === s.id ? 'bg-ink text-white' : 'text-ink-2 hover:bg-hover'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setFullScale((v) => !v)}
+            aria-pressed={fullScale}
+            title="Escala completa: desde cero y con todos los umbrales"
+            className={`flex items-center gap-1.5 border rounded-md px-2.5 py-1.5 text-[11px] ${
+              fullScale ? 'bg-ink text-white border-ink' : 'border-hairline text-ink-2 hover:text-ink'
+            }`}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            Escala completa
+          </button>
+
+          <button
+            type="button"
+            onClick={() => chartRef.current?.resetZoom()}
+            disabled={data.length === 0}
+            aria-label="Restablecer zoom"
+            title="Restablecer zoom"
+            className="p-1.5 border border-hairline rounded-md text-ink-2 hover:text-ink disabled:opacity-40"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportImage}
+            disabled={data.length === 0}
+            aria-label="Descargar gráfica como imagen"
+            title="Descargar gráfica como imagen"
+            className="p-1.5 border border-hairline rounded-md text-ink-2 hover:text-ink disabled:opacity-40"
+          >
+            <ImageDown className="w-3.5 h-3.5" />
+          </button>
 
           <button
             type="button"
@@ -456,74 +356,27 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
             </p>
           )}
         </div>
-      ) : view === 'TABLE' ? (
-        <div className="max-h-[520px] overflow-auto thin-scroll">
-          <table className="w-full text-[11px] tabular-nums">
-            <thead className="sticky top-0 bg-surface border-b border-hairline">
-              <tr className="text-left text-ink-3">
-                <th className="px-4 py-2 font-medium">Fecha y hora</th>
-                <th className="px-4 py-2 font-medium text-right">Nivel ({levelUnit})</th>
-                <th className="px-4 py-2 font-medium text-right">Caudal ({flowUnit})</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-hairline">
-              {[...data].reverse().map((d) => (
-                <tr key={d.entryId} className="hover:bg-hover-soft">
-                  <td className="px-4 py-1.5 text-ink-2">{fullDateTime(d.tMs)}</td>
-                  <td className="px-4 py-1.5 text-right text-ink font-medium">{num(d.level, 2)}</td>
-                  <td className="px-4 py-1.5 text-right text-ink">{num(d.flow, 2)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       ) : (
-        <div className={isLoading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
-          {/* Top plot: the measured level. */}
-          <div className="px-2 pt-3">
-            <div className="flex items-baseline gap-2 px-2 mb-1">
-              <span className="w-2 h-2 rounded-full" style={{ background: series.level }} aria-hidden="true" />
-              <h3 className="text-[12px] font-semibold text-ink">Nivel del agua</h3>
-              <span className="text-[11px] text-ink-3">{levelUnit}</span>
-            </div>
-            <MeasureChart
-              data={chartData}
-              dataKey="level"
-              name="Nivel"
-              unit={levelUnit}
-              color={series.level}
-              height={190}
-              showXLabels={false}
-              showBrush={false}
-              thresholds={levelThresholds}
-            />
-          </div>
-
-          {/* Bottom plot: flow, on its own axis, sharing the x-domain. */}
-          <div className="px-2 pt-2 pb-3 border-t border-hairline mt-2">
-            <div className="flex items-baseline gap-2 px-2 mb-1 mt-2">
-              <span className="w-2 h-2 rounded-full" style={{ background: series.flow }} aria-hidden="true" />
-              <h3 className="text-[12px] font-semibold text-ink">Caudal estimado</h3>
-              <span className="text-[11px] text-ink-3">{flowUnit}</span>
-            </div>
-            <MeasureChart
-              data={chartData}
-              dataKey="flow"
-              name="Caudal"
-              unit={flowUnit}
-              color={series.flow}
-              height={200}
-              showXLabels
-              showBrush={chartData.length > 20}
-              thresholds={flowThresholds}
-            />
-          </div>
+        <div className={`px-2 pt-3 ${isLoading ? 'opacity-60 transition-opacity' : 'transition-opacity'}`}>
+          <HydrographChart
+            ref={chartRef}
+            data={chartData}
+            raw={data}
+            riverName={config.riverName}
+            levelUnit={levelUnit}
+            flowUnit={flowUnit}
+            levelThresholds={levelThresholds}
+            flowThresholds={flowThresholds}
+            fullScale={fullScale}
+            isTall={isTall}
+            viewKey={`${config.id}|${pickedDate || period}`}
+          />
         </div>
       )}
 
       {/* Summary of the visible window. */}
       {stats && (
-        <dl className="grid grid-cols-2 sm:grid-cols-5 border-t border-hairline divide-x divide-hairline">
+        <dl className="grid grid-cols-2 @xl:grid-cols-5 border-t border-hairline divide-x divide-hairline">
           {[
             { label: 'Nivel mín', value: num(stats.minLevel, 1), unit: levelUnit },
             { label: 'Nivel máx', value: num(stats.maxLevel, 1), unit: levelUnit },
@@ -541,6 +394,38 @@ export const Hydrograph: React.FC<HydrographProps> = ({ station, alerts, onRefre
           ))}
         </dl>
       )}
-    </section>
+
+      {data.length > 0 && (
+        <div className="border-t border-hairline">
+          <Section title="Tabla de lecturas">
+            <div className="max-h-[520px] overflow-auto thin-scroll">
+              <table className="w-full text-[11px] tabular-nums">
+                <thead className="sticky top-0 bg-surface border-b border-hairline">
+                  <tr className="text-left text-ink-3">
+                    <th className="px-4 py-2 font-medium">Fecha y hora</th>
+                    <th className="px-4 py-2 font-medium text-right">Nivel ({levelUnit})</th>
+                    <th className="px-4 py-2 font-medium text-right">Caudal ({flowUnit})</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline">
+                  {data.slice(-TABLE_MAX_ROWS).reverse().map((d) => (
+                    <tr key={d.entryId} className="hover:bg-hover-soft">
+                      <td className="px-4 py-1.5 text-ink-2">{fullDateTime(d.tMs)}</td>
+                      <td className="px-4 py-1.5 text-right text-ink font-medium">{num(d.level, 2)}</td>
+                      <td className="px-4 py-1.5 text-right text-ink">{num(d.flow, 2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {data.length > TABLE_MAX_ROWS && (
+                <p className="px-4 py-2.5 text-[11px] text-ink-3 border-t border-hairline">
+                  Se muestran las {TABLE_MAX_ROWS} lecturas más recientes de {data.length}. El CSV las incluye todas.
+                </p>
+              )}
+            </div>
+          </Section>
+        </div>
+      )}
+    </div>
   );
 };

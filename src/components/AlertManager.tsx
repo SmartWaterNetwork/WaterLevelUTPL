@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { AlertConfig, AlertLogItem, StationState } from '../types';
 import { playAlertChime, requestNotificationPermission, triggerPushNotification } from '../utils/flowCalculator';
-import { fullDateTime } from '../utils/format';
+import { fullDateTime, num } from '../utils/format';
+import { ruleThreshold } from '../utils/alerts';
 import { Bell, BellOff, Check, Trash2, Volume2, VolumeX } from 'lucide-react';
 
 interface AlertManagerProps {
@@ -170,7 +171,7 @@ export const AlertManager: React.FC<AlertManagerProps> = ({
         <div className="p-5 space-y-3">
           <p className="text-[11px] text-ink-3 -mt-1 mb-1">
             Los umbrales siempre están en cm, L/s o cm/h — independientes de la unidad que cada
-            estación use en su visor.
+            estación use en su visor. Se avisa una vez por evento, no con cada lectura.
           </p>
           {alerts.map((alert) => {
             const unit = unitFor(alert.type);
@@ -201,6 +202,22 @@ export const AlertManager: React.FC<AlertManagerProps> = ({
                   />
                 </div>
 
+                {alert.type === 'MAX_LEVEL' ? (
+                  <div className="mt-3.5 text-[11px]">
+                    <p className="text-ink-2 mb-1.5">Umbral de alerta propio de cada estación</p>
+                    <ul className="space-y-1">
+                      {stations.map((s) => (
+                        <li key={s.config.id} className="flex justify-between gap-3">
+                          <span className="text-ink-3 truncate">{s.config.riverName}</span>
+                          <span className="text-ink font-semibold tabular-nums whitespace-nowrap">
+                            {num(ruleThreshold(alert, s), 0)} cm
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-ink-3 mt-1.5">Se cambia en la ficha de la estación, desde administración.</p>
+                  </div>
+                ) : (
                 <div className="mt-3.5">
                   <div className="flex items-center justify-between text-[11px] mb-1.5">
                     <span className="text-ink-2">
@@ -228,6 +245,7 @@ export const AlertManager: React.FC<AlertManagerProps> = ({
                     className="w-full accent-ink h-1 cursor-pointer disabled:cursor-not-allowed"
                   />
                 </div>
+                )}
 
                 <div className="mt-3.5 pt-3 border-t border-hairline flex items-center gap-5 text-[11px] text-ink-2">
                   <label className="flex items-center gap-2 cursor-pointer">

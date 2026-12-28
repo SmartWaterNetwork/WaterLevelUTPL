@@ -1,8 +1,8 @@
 /**
  * Vertical scale for the hydrograph plots.
  *
- * Two things go wrong when a gauge is quiet, and they compound. Recharts picks
- * a domain that hugs the data, so a river sitting at 46.2–46.4 cm gets ticks
+ * Two things go wrong when a gauge is quiet, and they compound. Left alone, a
+ * chart picks a domain that hugs the data, so a river sitting at 46.2–46.4 cm gets ticks
  * 0.05 cm apart; and a formatter with a fixed number of decimals then rounds
  * every one of them to the same label, leaving an axis that reads 46, 46, 46,
  * 46. The plot looks like a storm and the axis says nothing.
@@ -56,14 +56,15 @@ export interface VerticalScale {
 
 /**
  * Domain, ticks and label precision for a series. Returns null when there is
- * nothing to measure, so the caller can leave Recharts to its own devices.
+ * nothing to measure, so the caller can leave the chart to its own devices.
  */
 export function verticalScale(values: number[]): VerticalScale | null {
   const finite = values.filter((v) => Number.isFinite(v));
   if (finite.length === 0) return null;
 
-  let min = Math.min(...finite);
-  let max = Math.max(...finite);
+  // Not Math.min(...finite): a month of readings overflows the argument list.
+  let min = finite.reduce((a, b) => (b < a ? b : a));
+  let max = finite.reduce((a, b) => (b > a ? b : a));
 
   // Widen a flat or near-flat series to a minimum window, so the line sits
   // inside the panel instead of being stretched to fill it.

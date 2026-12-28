@@ -1,9 +1,9 @@
 import React from 'react';
 import { StationState } from '../types';
-import { series, status as statusColor, statusLabel, LEVEL_THRESHOLDS } from '../theme';
+import { series, statusDotStyle, statusLabel, LEVEL_THRESHOLDS } from '../theme';
 import { num, relativeTime } from '../utils/format';
 import { Sparkline } from './Sparkline';
-import { LevelGauge } from './LevelGauge';
+import { ChannelGauge } from './ChannelGauge';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 
 interface StationPanelProps {
@@ -57,7 +57,7 @@ const StationRow: React.FC<{
         <span className="flex items-center gap-1.5 shrink-0 pt-0.5">
           <span
             className="w-1.5 h-1.5 rounded-full"
-            style={{ background: statusColor[status] }}
+            style={statusDotStyle(status)}
             aria-hidden="true"
           />
           <span className="text-[10px] font-semibold text-ink-2 whitespace-nowrap">
@@ -69,15 +69,10 @@ const StationRow: React.FC<{
       {hasData ? (
         <>
           {/* Readings. Level leads; flow is derived from it. */}
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <div className="flex items-baseline gap-3">
-              <LevelGauge
-                levelCm={latest.levelCm}
-                thresholds={config.thresholds ?? LEVEL_THRESHOLDS}
-                status={status}
-                height={38}
-              />
-              <div className="flex items-baseline gap-4">
+          <div className="mt-3 flex items-end justify-between gap-2">
+            <div className="flex items-end gap-2.5">
+              <ChannelGauge station={station} />
+              <div className="flex items-baseline gap-3.5">
                 <div>
                   <div className="text-[22px] leading-none font-semibold text-ink tabular-nums">
                     {num(latest.level, 1)}
@@ -98,7 +93,7 @@ const StationRow: React.FC<{
                       {config.settings.flowUnit}
                     </span>
                   </div>
-                  <div className="eyebrow mt-1.5">Caudal</div>
+                  <div className="eyebrow mt-1.5">{station.flowEstimate ? 'Caudal est.' : 'Caudal'}</div>
                 </div>
               </div>
             </div>
@@ -111,7 +106,7 @@ const StationRow: React.FC<{
                   ? (config.thresholds ?? LEVEL_THRESHOLDS).alerta
                   : undefined
               }
-              width={104}
+              width={72}
               height={30}
               className="shrink-0 mb-0.5"
             />
@@ -119,8 +114,14 @@ const StationRow: React.FC<{
 
           <div className="mt-2.5 flex items-center justify-between text-[11px] text-ink-3">
             <span className="flex items-center gap-1">
-              <TrendIcon className="w-3 h-3" aria-hidden="true" />
-              {trendLabel[trend]}
+              {isStale ? (
+                'Última lectura recibida'
+              ) : (
+                <>
+                  <TrendIcon className="w-3 h-3" aria-hidden="true" />
+                  {trendLabel[trend]}
+                </>
+              )}
             </span>
             <span className={isStale ? 'text-crit font-medium' : ''}>
               {isStale && '⚠ '}
@@ -129,12 +130,15 @@ const StationRow: React.FC<{
           </div>
         </>
       ) : (
-        <div className="mt-3 text-[11px] text-ink-3 leading-relaxed">
+        <div className="mt-3 flex items-center gap-2.5 text-[11px] text-ink-3 leading-relaxed">
+          <ChannelGauge station={station} />
+          <p>
           {error
             ? `No se pudo leer el canal ${config.settings.channelId}.`
             : isEmpty
             ? `El canal ${config.settings.channelId} está creado pero aún no ha recibido lecturas.`
             : 'Consultando canal…'}
+          </p>
         </div>
       )}
     </button>
@@ -172,7 +176,7 @@ export function sharedThresholds(stations: StationState[]) {
  * control that picks which station the map and the charts are about.
  */
 export const StationPanel: React.FC<StationPanelProps> = ({ stations, activeId, onSelect }) => {
-  const withData = stations.filter((s) => s.latest !== null).length;
+  const withData = stations.filter((s) => s.latest !== null && !s.isStale).length;
   const shared = sharedThresholds(stations);
 
   return (

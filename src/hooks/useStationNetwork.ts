@@ -3,12 +3,29 @@ import { ChannelSettings, Reading, StationConfig, StationState, ThingSpeakFeed, 
 import { STALE_AFTER_MS, levelToStatus } from '../theme';
 import { fetchStationFeeds } from '../lib/thingspeak';
 import { feedsToReadings } from '../utils/readings';
+import { LIVE_POINTS, flowEstimateFor, withEstimatedFlow } from '../utils/estimatedFlow';
 
 /** Points pulled for the stations you are not currently looking at. */
 const BACKGROUND_POINTS = 60;
 
 /** A rise or fall smaller than this (cm) over the window still reads as stable. */
 const TREND_DEADBAND_CM = 0.5;
+
+/** Readings a station shows: the active one at full depth, the rest a sparkline's worth. */
+function visiblePoints(config: StationConfig, activeId: string): number {
+  const { resultsCount } = config.settings;
+  return config.id === activeId ? resultsCount : Math.min(resultsCount, BACKGROUND_POINTS);
+}
+
+/** Stations whose flow is estimated, and the ones it is estimated from. */
+function idsNeedingDepth(configs: StationConfig[]): Set<string> {
+  const ids = new Set<string>();
+  configs.forEach((config) => {
+    const estimate = flowEstimateFor(config, configs);
+    if (estimate) [config, ...estimate.sources].forEach((c) => ids.add(c.id));
+  });
+  return ids;
+}
 
 /** Compares the mean of the two halves of the window. */
 function computeTrend(readings: Reading[]): Trend {
@@ -88,12 +105,11 @@ export function useStationNetwork(configs: StationConfig[]): StationNetwork {
       return next;
     });
 
+    const deep = idsNeedingDepth(resolvedRef.current);
     await Promise.all(
       targets.map(async (config) => {
-        const points =
-          config.id === activeIdRef.current
-            ? config.settings.resultsCount
-            : Math.min(config.settings.resultsCount, BACKGROUND_POINTS);
+        const visible = visiblePoints(config, activeIdRef.current);
+        const points = deep.has(config.id) ? Math.max(visible, LIVE_POINTS) : visible;
 
         try {
           const feeds = await fetchStationFeeds(config, { results: points });
@@ -161,15 +177,31 @@ export function useStationNetwork(configs: StationConfig[]): StationNetwork {
     () =>
       resolved.map((config) => {
         const channel = channels[config.id] ?? emptyChannel;
-        const readings = feedsToReadings(channel.feeds, config.settings, config.id);
+        const readingsOf = (c: StationConfig) =>
+          feedsToReadings((channels[c.id] ?? emptyChannel).feeds, c.settings, c.id);
+        const flowEstimate = flowEstimateFor(config, resolved);
+        const all = flowEstimate
+          ? withEstimatedFlow(
+              readingsOf(config),
+              flowEstimate.sources.map(readingsOf),
+              flowEstimate,
+              config.settings.flowUnit
+            )
+          : readingsOf(config);
+        const readings = all.slice(-visiblePoints(config, activeId));
         const latest = readings.length > 0 ? readings[readings.length - 1] : null;
         const isStale = latest !== null && now - latest.tMs > STALE_AFTER_MS;
 
         return {
           config,
+          flowEstimate,
           readings,
           latest,
-          status: latest ? levelToStatus(latest.levelCm, config.thresholds) : 'OFFLINE',
+          status: !latest
+            ? 'OFFLINE'
+            : isStale
+            ? 'STALE'
+            : levelToStatus(latest.levelCm, config.thresholds),
           trend: computeTrend(readings),
           isStale,
           isLoading: channel.loading,
@@ -177,7 +209,7 @@ export function useStationNetwork(configs: StationConfig[]): StationNetwork {
           error: channel.error,
         };
       }),
-    [resolved, channels, now]
+    [resolved, channels, now, activeId]
   );
 
   const active = stations.find((s) => s.config.id === activeId) ?? stations[0] ?? null;

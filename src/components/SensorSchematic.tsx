@@ -2,7 +2,9 @@ import React, { Suspense, lazy, useState } from 'react';
 import { Box, Layers } from 'lucide-react';
 import { StationState } from '../types';
 import { series } from '../theme';
-import { num } from '../utils/format';
+import { isFlowing, surfacePath } from '../utils/channelWater';
+import { gaugeColor } from '../utils/levelGauge';
+import { num, relativeTime } from '../utils/format';
 import { CATCHMENT_AREA_KM2 } from '../data/catchmentAreas';
 import { STATION_CROSS_SECTIONS } from '../data/stationCrossSections';
 
@@ -26,34 +28,47 @@ const SPECS: [string, string][] = [
 
 /** Cross-section of the channel with the sensor cotas OC / FC / OF marked. */
 const CutawayDiagram: React.FC<{
+  station: StationState;
   levelCm: number;
   installationHeightCm: number;
   emptyHeightCm: number;
   fillPercentage: number;
-}> = ({ levelCm, installationHeightCm, emptyHeightCm, fillPercentage }) => {
+}> = ({ station, levelCm, installationHeightCm, emptyHeightCm, fillPercentage }) => {
   const maxY = 100;
   const minY = 300;
   const waterY = minY - (fillPercentage / 100) * (minY - maxY);
-  const widthFactor = (300 - waterY) / 220;
+  // Vertical walls up to y = 240, then banks that open 80 px on each side up to y = 80.
+  const widthFactor = Math.max(0, (240 - waterY) / 160);
   const leftX = 100 - widthFactor * 80;
   const rightX = 400 + widthFactor * 80;
+
+  const depth = minY - waterY;
+  const flowing = isFlowing(station) && depth > 4;
+  const waterColor = gaugeColor(station.status);
+  const wave = 80;
+  const surface = surfacePath(500, wave, flowing ? Math.min(3, depth * 0.2) : 0);
 
   return (
     <svg
       className="w-full h-full"
       viewBox="0 0 500 330"
+      style={{ '--wave-length': `${wave}px` } as React.CSSProperties}
       role="img"
       aria-label={`Corte del canal con el nivel de agua en ${levelCm.toFixed(1)} centímetros sobre una altura de instalación de ${installationHeightCm} centímetros`}
     >
       <defs>
         <linearGradient id="cutaway-water" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={series.level} stopOpacity="0.55" />
-          <stop offset="100%" stopColor={series.level} stopOpacity="0.85" />
+          <stop offset="0%" stopColor={waterColor} stopOpacity="0.55" />
+          <stop offset="100%" stopColor={waterColor} stopOpacity="0.85" />
         </linearGradient>
         <linearGradient id="cutaway-beam" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={series.level} stopOpacity="0.22" />
           <stop offset="100%" stopColor={series.level} stopOpacity="0.02" />
         </linearGradient>
+        {/* The banks: the water widens along them as it rises. */}
+        <clipPath id="cutaway-channel">
+          <polygon points="20,80 480,80 400,240 400,300 100,300 100,240" />
+        </clipPath>
       </defs>
 
       {/* Ground and channel walls */}
@@ -64,8 +79,16 @@ const CutawayDiagram: React.FC<{
       <line x1="100" y1="300" x2="400" y2="300" stroke="#a9a599" strokeWidth="2" />
 
       {/* Water body */}
-      <polygon points={`${leftX},${waterY} ${rightX},${waterY} 400,300 100,300`} fill="url(#cutaway-water)" />
-      <line x1={leftX} y1={waterY} x2={rightX} y2={waterY} stroke={series.level} strokeWidth="2" />
+      {depth > 0 && (
+        <g clipPath="url(#cutaway-channel)">
+          <g className="channel-level" style={{ transform: `translateY(${waterY}px)` }}>
+            <g className={flowing ? 'channel-wave' : undefined}>
+              <path d={`${surface} V${depth + 5} H${-wave} Z`} fill="url(#cutaway-water)" />
+              <path d={surface} fill="none" stroke={waterColor} strokeWidth="2" />
+            </g>
+          </g>
+        </g>
+      )}
 
       {/* Radar beam */}
       <polygon points={`250,58 ${leftX + 20},${waterY} ${rightX - 20},${waterY}`} fill="url(#cutaway-beam)" />
@@ -120,7 +143,7 @@ const CutawayDiagram: React.FC<{
  */
 export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => {
   const [view, setView] = useState<'3D' | '2D'>('2D');
-  const { config, latest } = station;
+  const { config, latest, flowEstimate } = station;
   const { settings } = config;
 
   const levelCm = latest?.levelCm ?? 0;
@@ -131,11 +154,10 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
   const hasCrossSection = Boolean(STATION_CROSS_SECTIONS[config.id]);
 
   return (
-    <section className="bg-surface border border-hairline rounded-lg">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-hairline">
+    <section className="@container" aria-label="Sensor y canal">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3">
         <div>
-          <h2 className="text-[14px] font-semibold text-ink">Sensor y canal</h2>
-          <p className="text-[11px] text-ink-3 mt-0.5">
+          <p className="text-[11px] text-ink-3">
             Radar sobre canal abierto · {config.name} · {config.locationName}
           </p>
         </div>
@@ -166,11 +188,17 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-4">
-        <div className="lg:col-span-7">
+      <div className="grid grid-cols-1 @3xl:grid-cols-12 gap-5 px-4 pb-4">
+        <div className="@3xl:col-span-7">
           {latest === null && (
             <p className="text-[11px] text-ink-3 mb-2">
               Sin lecturas: el esquema se dibuja con el canal vacío.
+            </p>
+          )}
+
+          {latest !== null && station.isStale && (
+            <p className="text-[11px] text-crit font-medium mb-2">
+              ⚠ Dato atrasado: el esquema muestra la última lectura, {relativeTime(latest.tMs)}.
             </p>
           )}
 
@@ -201,6 +229,7 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
           ) : (
             <div className="h-[340px] bg-hover-soft border border-hairline rounded-md">
               <CutawayDiagram
+                station={station}
                 levelCm={levelCm}
                 installationHeightCm={installationHeightCm}
                 emptyHeightCm={emptyHeightCm}
@@ -210,10 +239,10 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
           )}
         </div>
 
-        <div className="lg:col-span-5 flex flex-col gap-4">
+        <div className="@3xl:col-span-5 flex flex-col gap-4">
           {/* Level against the installation height. */}
           <div>
-            <div className="eyebrow">Nivel actual (FC)</div>
+            <div className="eyebrow">{station.isStale ? 'Último nivel recibido (FC)' : 'Nivel actual (FC)'}</div>
             <div className="flex items-baseline gap-1.5 mt-1">
               <span className="text-[32px] leading-none font-semibold text-ink">
                 {latest ? num(latest.level, 2) : '—'}
@@ -234,7 +263,7 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
           </div>
 
           <div className="border-t border-hairline pt-4">
-            <div className="eyebrow">Caudal estimado (Q)</div>
+            <div className="eyebrow">{settings.conversionMode === 'DIRECT' && !flowEstimate ? 'Caudal publicado (Q)' : 'Caudal estimado (Q)'}</div>
             <div className="flex items-baseline gap-1.5 mt-1">
               <span className="text-[24px] leading-none font-semibold" style={{ color: series.flow }}>
                 {latest ? num(latest.flow, 2) : '—'}
@@ -242,12 +271,20 @@ export const SensorSchematic: React.FC<SensorSchematicProps> = ({ station }) => 
               <span className="text-[13px] text-ink-3">{settings.flowUnit}</span>
             </div>
             <p className="text-[11px] text-ink-3 mt-2 leading-relaxed">
-              {settings.conversionMode === 'MANNING'
+              {flowEstimate
+                ? flowEstimate.sources.length < flowEstimate.model.sourceChannels.length
+                  ? 'Sin caudal: falta dar de alta una estación de aguas arriba de la que depende.'
+                  : `Estimado con el nivel y el caudal de ${flowEstimate.sources
+                      .map((c) => c.riverName)
+                      .join(' y ')}, porque el fondo del cauce cambia. No incluye los afluentes sin estación ni está contrastado con aforos.`
+                : settings.conversionMode === 'MANNING'
                 ? hasCrossSection
                   ? `Manning sobre la sección real del DEM · pendiente ${settings.channelSlope} · n ${settings.manningN}`
                   : `Manning en canal rectangular (sin sección real aún) · ancho ${settings.channelWidth} m · pendiente ${settings.channelSlope} · n ${settings.manningN}`
                 : settings.conversionMode === 'WEIR'
                 ? `Vertedero rectangular · cresta ${settings.channelWidth} m`
+                : settings.conversionMode === 'DIRECT'
+                ? 'Publicado por la propia estación, con su curva de gasto'
                 : `Factor lineal k = ${settings.linearFactor}`}
             </p>
           </div>

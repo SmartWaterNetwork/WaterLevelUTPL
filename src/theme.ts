@@ -36,9 +36,12 @@ export const series = {
 
 /** Reserved for state — never reused as a series colour. */
 export const status = {
-  NORMAL: '#0ca30c',
+  /** Blue, not green: a calm river is just water, and green says "safe". */
+  NORMAL: '#1f5fd0',
   PRECAUCION: '#fab219',
   ALERTA: '#d03b3b',
+  /** Same grey as OFFLINE, drawn as a hollow ring: there is a value, but not a current one. */
+  STALE: '#898781',
   OFFLINE: '#898781',
 } as const;
 
@@ -49,6 +52,7 @@ export const statusLabel: Record<StatusKey, string> = {
   NORMAL: 'Normal',
   PRECAUCION: 'Precaución',
   ALERTA: 'Alerta',
+  STALE: 'Dato atrasado',
   OFFLINE: 'Sin datos',
 };
 
@@ -72,6 +76,13 @@ export function levelToStatus(
   if (levelCm >= thresholds.alerta) return 'ALERTA';
   if (levelCm >= thresholds.precaucion) return 'PRECAUCION';
   return 'NORMAL';
+}
+
+/** Inline style for a state dot; hollow when the reading is out of date. */
+export function statusDotStyle(key: StatusKey): { background: string; boxShadow?: string } {
+  return key === 'STALE'
+    ? { background: '#ffffff', boxShadow: `inset 0 0 0 1.5px ${status.STALE}` }
+    : { background: status[key] };
 }
 
 /** A reading older than this is shown as stale rather than as "en vivo". */

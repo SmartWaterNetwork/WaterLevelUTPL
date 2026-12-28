@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet.vectorgrid';
 import { StationState } from '../types';
-import { status as statusColor, statusLabel, LEVEL_THRESHOLDS } from '../theme';
+import { status as statusColor, statusDotStyle, statusLabel, LEVEL_THRESHOLDS } from '../theme';
 import {
   STRUCTURE_COLOR,
   WAVE_PERIOD_S,
@@ -16,7 +16,7 @@ import {
 import { gaugeFillPct, gaugeColor } from '../utils/levelGauge';
 import { UPSTREAM_REACH_FIDS } from '../data/upstreamReaches';
 import { DOWNSTREAM_SEGMENTS, DownstreamEntry, ReachSegment } from '../data/downstreamReaches';
-import { num } from '../utils/format';
+import { num, relativeTime } from '../utils/format';
 import { Layers, X } from 'lucide-react';
 
 export type BasemapStyle =
@@ -306,7 +306,7 @@ const GAUGE_ZOOM = 15;
 const GAUGE_WIDTH = 11;
 const GAUGE_HEIGHT = 34;
 
-/** Same bounded gauge as the station panel (see LevelGauge.tsx), built as a
+/** Same level scale as the station panel (see ChannelGauge.tsx), built as a
  *  plain HTML string since a Leaflet divIcon isn't React. Only called once
  *  zoomed in past GAUGE_ZOOM. */
 function gaugeHtml(station: StationState): string {
@@ -340,14 +340,19 @@ function markerHtml(station: StationState, isActive: boolean, showLabel: boolean
   const color = statusColor[station.status];
   const pulse = isRaised(statusOf(station)) && station.config.settings.conversionMode === 'WEIR';
   // `color` doubles as the pulse ring's currentColor — see structureAlertPulse.
-  const dot = `<span class="station-marker__dot${pulse ? ' station-marker__dot--structure-alert' : ''}" style="background:${color};color:${color}"></span>`;
+  const modifier = pulse
+    ? ' station-marker__dot--structure-alert'
+    : station.status === 'STALE'
+    ? ' station-marker__dot--stale'
+    : '';
+  const dot = `<span class="station-marker__dot${modifier}" style="background:${color};color:${color}"></span>`;
 
   if (!showLabel) {
     return `<div class="station-marker__inner">${dot}</div>`;
   }
 
   const value = station.latest
-    ? `${num(station.latest.level, 1)} ${station.config.settings.levelUnit} · ${num(
+    ? `${num(station.latest.level, 1)} ${station.config.settings.levelUnit} · ${station.flowEstimate && station.latest?.flow != null ? '≈ ' : ''}${num(
         station.latest.flow,
         1
       )} ${station.config.settings.flowUnit}`
@@ -360,6 +365,11 @@ function markerHtml(station: StationState, isActive: boolean, showLabel: boolean
       <span class="station-marker__label">
         <span class="station-marker__name">${station.config.riverName}</span>
         <span class="station-marker__value">${value}</span>
+        ${
+          station.latest && station.status === 'STALE'
+            ? `<span class="station-marker__value"><em>${statusLabel.STALE} · ${relativeTime(station.latest.tMs)}</em></span>`
+            : ''
+        }
       </span>
     </div>
   `;
@@ -681,7 +691,7 @@ export const MapPanel: React.FC<MapPanelProps> = ({ stations, activeId, onSelect
     return () => observer.disconnect();
   }, []);
 
-  const legendStates = ['NORMAL', 'PRECAUCION', 'ALERTA', 'OFFLINE'] as const;
+  const legendStates = ['NORMAL', 'PRECAUCION', 'ALERTA', 'STALE', 'OFFLINE'] as const;
 
   return (
     <div
@@ -778,7 +788,7 @@ export const MapPanel: React.FC<MapPanelProps> = ({ stations, activeId, onSelect
             <span key={key} className="flex items-center gap-1.5 text-[11px] text-ink-2">
               <span
                 className="w-2 h-2 rounded-full"
-                style={{ background: statusColor[key] }}
+                style={statusDotStyle(key)}
                 aria-hidden="true"
               />
               {statusLabel[key]}

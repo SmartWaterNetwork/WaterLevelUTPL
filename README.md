@@ -7,15 +7,17 @@ lineal, configurable por estación.
 
 ## Cómo está organizado
 
-La interfaz tiene dos vistas y un panel fijo de estaciones:
+La interfaz es una sola vista, con el mapa como centro:
 
 - **Mapa** — mapa a altura completa con la red hidrográfica y un marcador por
   estación coloreado según su estado.
-- **Telemetría** — hidrograma de la estación seleccionada (nivel y caudal en
-  gráficos separados, cada uno con su propio eje) y el esquema del sensor sobre
-  el canal, en corte 2D o en 3D.
 - **Panel lateral** — las cuatro estaciones con su última lectura, tendencia y
-  una sparkline. Siempre visible; es también el selector de estación.
+  una sparkline; es también el selector de estación. En el móvil es una hoja
+  inferior.
+- **Ficha de estación** — al pulsar una estación, su ficha ocupa el lugar de la
+  lista: hidrograma (nivel y caudal, cada uno con su propio eje, con ECharts),
+  detalles y el esquema del sensor sobre el canal, en corte 2D o en 3D.
+  «Ampliar» la lleva a todo el ancho; en el móvil ocupa siempre la pantalla.
 
 Alertas, manuales del sensor, configuración y administración se abren en paneles
 laterales desde los iconos de la cabecera, para no competir con el mapa.
@@ -159,7 +161,12 @@ permanentes, discontinuos los intermitentes y punteados los tramos embaulados.
 
 - Las lecturas nunca se inventan: si un canal responde sin datos, la estación se
   muestra como «Sin datos» en lugar de mostrar un valor de ejemplo. Una lectura
-  con más de una hora se marca como obsoleta.
+  con más de una hora pasa a «Dato atrasado» en el mapa y en el panel: deja de
+  contar como transmitiendo, no colorea el río y no dispara alertas.
+- El aviso de nivel alto usa el umbral de alerta de cada estación, y cada regla
+  avisa una vez por evento, no con cada lectura.
+- ThingSpeak entrega como máximo 8000 lecturas por consulta. El hidrograma pide
+  los periodos largos por tramos (`src/lib/feedHistory.ts`) y después solo lo nuevo.
 - Los umbrales de estado son propios de cada estación y se editan desde
   administración; `src/theme.ts` solo guarda los de reserva (precaución 58 cm,
   alerta 70 cm). Los comparten el mapa, el panel y los gráficos. Las reglas de
